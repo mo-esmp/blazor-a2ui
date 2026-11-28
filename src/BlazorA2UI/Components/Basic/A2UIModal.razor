@@ -10,14 +10,17 @@
     @if (_open)
     {
         <div class="a2ui-modal-backdrop" @onclick="Close"></div>
-        @* The guards around the dialog catch Tab and Shift+Tab leaving it and send focus back inside. *@
-        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusDialogAsync"></div>
+        @* The guards around the dialog catch focus leaving it and wrap it, with no JavaScript: Shift+Tab past the first
+           field reaches the leading guard, which focuses the close button, the dialog's last element; Tab past the close
+           button reaches the trailing guard, which focuses the dialog, so the next Tab reaches the first field. *@
+        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusCloseAsync"></div>
         <div role="dialog" aria-modal="true" class="a2ui-modal" tabindex="-1" @ref="_dialog" @onkeydown="OnKeyDown">
-            <button type="button" class="a2ui-modal-close" aria-label="Close" @onclick="Close">×</button>
             @foreach ((ComponentInstance content, EvaluationContext contentContext) in Children("content"))
             {
                 <A2UIChild Surface="Surface" Component="content" Context="contentContext" Depth="Depth + 1" />
             }
+            @* Last in the markup, so it is the last stop of Tab; the stylesheet shows it in the top corner. *@
+            <button type="button" class="a2ui-modal-close" aria-label="Close" @ref="_close" @onclick="Close">×</button>
         </div>
         <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusDialogAsync"></div>
     }
@@ -43,6 +46,11 @@
     /// The dialog element; it takes focus when the modal opens.
     /// </summary>
     private ElementReference _dialog;
+
+    /// <summary>
+    /// The dialog's close button, its last focusable element; Shift+Tab from the first field wraps to it.
+    /// </summary>
+    private ElementReference _close;
 
     /// <summary>
     /// Where focus goes after a render.
@@ -102,9 +110,15 @@
     }
 
     /// <summary>
-    /// Sends focus back into the dialog when it reaches a guard.
+    /// Sends focus to the start of the dialog when Tab moves past its last element onto the trailing guard.
     /// </summary>
     private Task FocusDialogAsync() => TryFocusAsync(_dialog);
+
+    /// <summary>
+    /// Sends focus to the close button, the dialog's last element, when Shift+Tab moves past its first element onto
+    /// the leading guard.
+    /// </summary>
+    private Task FocusCloseAsync() => TryFocusAsync(_close);
 
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
