@@ -63,7 +63,7 @@ hosting model:
 | Blazor WebAssembly, standalone or hosted | Yes |
 | Blazor Web App with `InteractiveAuto` | Yes |
 | Static server-side rendering (no interactivity) | Display only: surfaces render, but inputs and actions need an interactive render mode |
-| .NET MAUI Blazor Hybrid | Expected to work, not tested yet |
+| .NET MAUI Blazor Hybrid | Yes on Windows, where it is tested. Android builds but has not been run; iOS and Mac Catalyst are not tested yet |
 
 The core alone (`BlazorA2UI.Core`) runs anywhere .NET 10 runs, including a plain server process
 that validates or pre-processes agent output.

@@ -59,6 +59,24 @@ public sealed class A2UIModalTests
     }
 
     /// <summary>
+    /// Proves that the stylesheet gives the trigger a box, so that a browser lets focus return to it when the modal
+    /// closes: an element with <c>display: contents</c> cannot take focus.
+    /// </summary>
+    [Fact]
+    public void Stylesheet_TriggerRule_KeepsTriggerFocusable()
+    {
+        // Arrange
+        string css = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "a2ui.css"));
+
+        // Act
+        int start = css.IndexOf(".a2ui-modal-trigger {", StringComparison.Ordinal);
+
+        // Assert
+        start.ShouldBeGreaterThanOrEqualTo(0);
+        css[start..css.IndexOf('}', start)].ShouldNotContain("display: contents");
+    }
+
+    /// <summary>
     /// Proves that focus reaching a guard is sent back into the dialog.
     /// </summary>
     [Fact]

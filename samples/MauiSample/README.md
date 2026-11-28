@@ -44,7 +44,7 @@ CI builds it for Windows in a separate job.
   the booking form. Book makes the agent call the renderer function `getTimeZone`.
 - **Checks** (`/checks`) renders a local surface:
   - A `Modal`. Opening it moves focus into the dialog, Tab and Shift+Tab stay inside, Escape
-    closes it, and focus goes back to the button.
+    closes it, and focus goes back to the trigger that wraps the button.
   - Three `DateTimeInput`s (date, time, and both), which open the platform's pickers. The line
     under them shows the values they wrote to the data model.
   - Two `Image`s: one from the app's `media/` folder, which loads on Windows and Android, and one
