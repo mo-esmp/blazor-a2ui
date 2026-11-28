@@ -26,6 +26,7 @@ keeps a data model, and sends the user's actions back.
 > | Sample agent | `samples/SampleAgent` | Done |
 > | Blazor Server sample | `samples/BlazorServerSample` | Done |
 > | WebAssembly sample | `samples/BlazorWasmSample` | Done |
+> | .NET MAUI Blazor Hybrid sample | `samples/MauiSample` | Done |
 
 ## Safety rules
 
@@ -201,6 +202,24 @@ In WebAssembly the stream is read in the browser, so the agent endpoint must all
 origin (CORS, below). `BlazorA2UI` and `BlazorA2UI.Core` are trimmable, and the WebAssembly
 sample's trimmed publish fails on any trim warning from them.
 
+### In a .NET MAUI Blazor Hybrid app
+
+The components run in a `BlazorWebView` as they are. What differs from a browser app:
+
+- **Stylesheet.** Link `_content/BlazorA2UI/a2ui.css` in `wwwroot/index.html`, as in WebAssembly.
+- **HttpClient.** MAUI registers none, so pass one:
+  `AddA2UIAgentClient(configure, _ => httpClient)`. It is a native client, so the agent needs no
+  CORS entry. The Android emulator reaches the computer's `localhost` at `10.0.2.2`, and Android
+  and iOS refuse plain http unless the app allows it for that host.
+- **Links.** Register an `IA2UIUrlLauncher` that calls `Launcher.Default.OpenAsync`, so `openUrl`
+  opens the system browser.
+- **Media.** The allowlist works the same and blocks everything by default. `BlazorWebView`
+  serves the app's own files from `https://0.0.0.1/` on Windows and Android, so those can be
+  allowed there. On iOS and Mac Catalyst it serves them from `app://0.0.0.1/`, which the allowlist
+  does not accept (it takes only http and https), so allow an https host for media instead.
+
+The [MAUI sample](samples/MauiSample/README.md) shows all of these.
+
 ## Projects
 
 | Project | Package | What it is |
@@ -219,6 +238,7 @@ sample's trimmed publish fails on any trim warning from them.
 | `tests/BlazorA2UI.BlazorServerSample.Tests` | | bUnit tests for its pages, and tests for its renderer wiring and broken pretend agent. |
 | `samples/BlazorWasmSample` | | A standalone Blazor WebAssembly app with the same pages, calling the agent across origins and published with trimming. See its [README](samples/BlazorWasmSample/README.md). |
 | `tests/BlazorA2UI.BlazorWasmSample.Tests` | | bUnit tests for its pages, and tests for its renderer wiring and settings. |
+| `samples/MauiSample` | | A .NET MAUI Blazor Hybrid app with the chat and a page of web-view checks. Not in the solution, as it needs the MAUI workload; CI builds it on Windows. See its [README](samples/MauiSample/README.md). |
 
 ## Building UI on the agent side
 

@@ -22,6 +22,9 @@
   `samples/BlazorWasmSample` is a standalone WebAssembly app with the same pages that calls the agent across origins;
   it links `SampleCatalog.cs` and the Server sample's `BrokenAgent.cs` and `ChatTranscript.cs`. Its trimmed publish is
   the check that `BlazorA2UI` and `BlazorA2UI.Core`, both `IsTrimmable`, stay trim-safe.
+  `samples/MauiSample` is a .NET MAUI Blazor Hybrid app with the same chat and a page of web-view checks. It needs the
+  MAUI workload, so it is not in `BlazorA2UI.sln`; a Windows CI job builds it. Its platform classes are in the root
+  namespace, as in the MAUI template, because a namespace ending in `Android` or `iOS` would hide the platform's own.
 * `tests/BlazorA2UI.Core.Tests` holds the unit tests and the conformance tests. `tests/BlazorA2UI.Tests`,
   `tests/BlazorA2UI.Agent.Tests`, `tests/BlazorA2UI.Agent.AspNetCore.Tests`, `tests/BlazorA2UI.SampleAgent.Tests`,
   `tests/BlazorA2UI.BlazorServerSample.Tests` and `tests/BlazorA2UI.BlazorWasmSample.Tests` test the components, the
