@@ -18,4 +18,13 @@
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
     <PackageVersion Include="YamlDotNet" Version="16.3.0" />
   </ItemGroup>
+
+  <!--
+    The MAUI packages follow the installed MAUI workload, which sets MauiVersion. Items are evaluated after every
+    property, so the version and the condition see the project's settings.
+  -->
+  <ItemGroup Condition="'$(UseMaui)' == 'true'">
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
+    <PackageVersion Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+  </ItemGroup>
 </Project>

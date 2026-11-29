@@ -179,7 +179,8 @@
 .a2ui-tab-selected { border-bottom-color: var(--a2ui-accent); }
 .a2ui-tab-panel { padding-top: var(--a2ui-gap); }
 
-.a2ui-modal-trigger { display: contents; }
+/* Focus returns to the trigger when the modal closes, so it needs a box: browsers do not focus display: contents. */
+.a2ui-modal-trigger { display: inline-block; }
 .a2ui-modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 1000; }
 .a2ui-modal {
     position: fixed;

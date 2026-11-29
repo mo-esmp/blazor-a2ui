@@ -1,4 +1,6 @@
 @inherits A2UIComponentBase
+@implements IAsyncDisposable
+@inject IJSRuntime JS
 
 <div class="@A2UIClasses.Join("a2ui-modal-host", WeightClass)" @attributes="AccessibilityAttributes()">
     <div class="a2ui-modal-trigger" tabindex="-1" @ref="_trigger" @onclick="Open">
@@ -10,20 +12,45 @@
     @if (_open)
     {
         <div class="a2ui-modal-backdrop" @onclick="Close"></div>
-        @* The guards around the dialog catch Tab and Shift+Tab leaving it and send focus back inside. *@
-        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusDialogAsync"></div>
+        @* The guards around the dialog catch focus leaving it and wrap it: Shift+Tab past the first control reaches the
+           leading guard, which focuses the dialog's last control; Tab past the last control reaches the trailing guard,
+           which focuses the first one. *@
+        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusLastControlAsync"></div>
         <div role="dialog" aria-modal="true" class="a2ui-modal" tabindex="-1" @ref="_dialog" @onkeydown="OnKeyDown">
-            <button type="button" class="a2ui-modal-close" aria-label="Close" @onclick="Close">×</button>
             @foreach ((ComponentInstance content, EvaluationContext contentContext) in Children("content"))
             {
                 <A2UIChild Surface="Surface" Component="content" Context="contentContext" Depth="Depth + 1" />
             }
+            @* Last in the markup, so it is the last stop of Tab even when the focus helpers cannot run; the stylesheet
+               shows it in the top corner. *@
+            <button type="button" class="a2ui-modal-close" aria-label="Close" @ref="_close" @onclick="Close">×</button>
         </div>
-        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusDialogAsync"></div>
+        <div class="a2ui-focus-guard" tabindex="0" @onfocus="FocusFirstControlAsync"></div>
     }
 </div>
 
 @code {
+    /// <summary>
+    /// The package's focus helpers, a JavaScript module that finds a container's first or last tab stop. Blazor cannot
+    /// find an element that a child component rendered, so this is the one place the library uses its own JavaScript.
+    /// </summary>
+    internal const string FocusModule = "./_content/BlazorA2UI/a2ui.js";
+
+    /// <summary>
+    /// The helper that focuses a container's first tab stop.
+    /// </summary>
+    internal const string FocusFirst = "focusFirst";
+
+    /// <summary>
+    /// The helper that focuses a container's last tab stop.
+    /// </summary>
+    internal const string FocusLast = "focusLast";
+
+    /// <summary>
+    /// The focus helpers, imported on first use; null until then.
+    /// </summary>
+    private Task<IJSObjectReference>? _module;
+
     /// <summary>
     /// Whether the modal's content is shown.
     /// </summary>
@@ -43,6 +70,11 @@
     /// The dialog element; it takes focus when the modal opens.
     /// </summary>
     private ElementReference _dialog;
+
+    /// <summary>
+    /// The dialog's close button, its last focusable element; Shift+Tab from the first field wraps to it.
+    /// </summary>
+    private ElementReference _close;
 
     /// <summary>
     /// Where focus goes after a render.
@@ -102,9 +134,16 @@
     }
 
     /// <summary>
-    /// Sends focus back into the dialog when it reaches a guard.
+    /// Sends focus to the dialog's first control when Tab moves past its last one onto the trailing guard. If the
+    /// helpers cannot run, focus goes to the dialog, so the next Tab reaches the first control.
     /// </summary>
-    private Task FocusDialogAsync() => TryFocusAsync(_dialog);
+    private Task FocusFirstControlAsync() => FocusEdgeAsync(FocusFirst, _dialog, _dialog);
+
+    /// <summary>
+    /// Sends focus to the dialog's last control when Shift+Tab moves past its first one onto the leading guard. If the
+    /// helpers cannot run, focus goes to the close button, which is last in the dialog.
+    /// </summary>
+    private Task FocusLastControlAsync() => FocusEdgeAsync(FocusLast, _dialog, _close);
 
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -117,9 +156,69 @@
         }
         else if (move == FocusMove.Trigger && !_open)
         {
-            await TryFocusAsync(_trigger);
+            // Focus returns to the control that opened the modal, the trigger's first tab stop, and to the trigger's
+            // wrapper when it has none.
+            await FocusEdgeAsync(FocusFirst, _trigger, _trigger);
         }
     }
+
+    /// <summary>
+    /// Focuses a container's first or last tab stop with the focus helpers. When the container has no tab stop, or the
+    /// helpers cannot run (no interactive renderer, a disconnected circuit, or a host that does not serve the package's
+    /// static files), the fallback element is focused instead.
+    /// </summary>
+    /// <param name="helper"><see cref="FocusFirst"/> or <see cref="FocusLast"/>.</param>
+    /// <param name="container">The element whose tab stops are searched.</param>
+    /// <param name="fallback">The element to focus when the helper does not move focus.</param>
+    private async Task FocusEdgeAsync(string helper, ElementReference container, ElementReference fallback)
+    {
+        try
+        {
+            _module ??= JS.InvokeAsync<IJSObjectReference>("import", FocusModule).AsTask();
+            IJSObjectReference module = await _module;
+            if (await module.InvokeAsync<bool>(helper, container))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (IsFocusFailure(ex))
+        {
+            // The fallback below still keeps focus near the modal.
+        }
+
+        await TryFocusAsync(fallback);
+    }
+
+    /// <summary>
+    /// Releases the focus helpers' module. A circuit that is already gone has released it.
+    /// </summary>
+    /// <returns>A task that completes when the module is released.</returns>
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null)
+        {
+            return;
+        }
+
+        try
+        {
+            IJSObjectReference module = await _module;
+            await module.DisposeAsync();
+        }
+        catch (Exception ex) when (IsFocusFailure(ex))
+        {
+            // Nothing to release.
+        }
+    }
+
+    /// <summary>
+    /// Gets whether an exception means only that focus could not move: no interactive renderer, a JavaScript error, a
+    /// disconnected circuit, a cancelled call or a released module.
+    /// </summary>
+    /// <param name="ex">The exception.</param>
+    /// <returns>True when the exception may be ignored; false for any other exception, which propagates.</returns>
+    private static bool IsFocusFailure(Exception ex) =>
+        ex is InvalidOperationException or JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException;
 
     /// <summary>
     /// Focuses an element with Blazor's built-in focus call. A focus that cannot happen (no interactive renderer,
@@ -132,7 +231,7 @@
         {
             await element.FocusAsync();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.JSInterop.JSException or Microsoft.JSInterop.JSDisconnectedException or TaskCanceledException)
+        catch (Exception ex) when (IsFocusFailure(ex))
         {
             // Nothing to do: the modal still works without the focus move.
         }

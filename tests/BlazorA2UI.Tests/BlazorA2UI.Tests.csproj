@@ -11,6 +11,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The shipped stylesheet, read by the tests that check rules a browser depends on. -->
+    <None Include="..\..\src\BlazorA2UI\wwwroot\a2ui.css" Link="a2ui.css" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Pinned above the version bUnit brings in, which has a known vulnerability (GHSA-pgww-w46g-26qg). -->
     <PackageReference Include="AngleSharp" />
     <PackageReference Include="bunit" />

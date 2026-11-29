@@ -1,0 +1,99 @@
+@page "/checks"
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<PageTitle>Web view checks</PageTitle>
+
+<h1>Web view checks</h1>
+<p class="hint">
+    The parts of the components that depend on the web view, in one local surface that needs no agent. The dialog
+    takes focus when it opens, keeps Tab inside, closes on Escape and gives focus back to the button that opened it.
+    The date and time inputs open the platform's pickers and write ISO 8601 values, shown under them. Images load only
+    from the app's own <code>media/</code> folder, and only on Windows and Android, where the app's address is https;
+    any other image is a blocked placeholder that the web view never requests.
+</p>
+
+<div class="checks">
+    <A2UISurface SurfaceId="@SurfaceId" Processor="_processor" />
+</div>
+
+@code {
+    /// <summary>
+    /// The id of the demo surface.
+    /// </summary>
+    internal const string SurfaceId = "checks";
+
+    /// <summary>
+    /// An image on a host the allowlist does not name.
+    /// </summary>
+    internal const string BlockedUrl = "https://tracker.example/pixel.png";
+
+    /// <summary>
+    /// The demo's components; <c>{0}</c> is the URL of the app's own image.
+    /// </summary>
+    private const string Components = """
+        [
+          {"id":"root","component":"Column","children":["dialog","date","time","dateTime","values","allowedText","allowed","blockedText","blocked"]},
+          {"id":"dialog","component":"Modal","trigger":"open","content":"dialogBody"},
+          {"id":"open","component":"Button","child":"openLabel","action":{"event":{"name":"opened"}}},
+          {"id":"openLabel","component":"Text","text":"Open the dialog"},
+          {"id":"dialogBody","component":"Column","children":["dialogText","name","agree"]},
+          {"id":"dialogText","component":"Text","text":"Tab and Shift+Tab stay inside. Escape closes the dialog."},
+          {"id":"name","component":"TextField","label":"Name","value":{"@path":"/name"}},
+          {"id":"agree","component":"CheckBox","label":"I agree","value":{"@path":"/agree"}},
+          {"id":"date","component":"DateTimeInput","label":"Date","enableDate":true,"value":{"@path":"/date"}},
+          {"id":"time","component":"DateTimeInput","label":"Time","enableTime":true,"value":{"@path":"/time"}},
+          {"id":"dateTime","component":"DateTimeInput","label":"Date and time","enableDate":true,"enableTime":true,"value":{"@path":"/dateTime"}},
+          {"id":"values","component":"Text","text":{"@call":"formatString","args":{"value":"Date: ${/date} · Time: ${/time} · Date and time: ${/dateTime} · Name: ${/name}"}}},
+          {"id":"allowedText","component":"Text","text":"From the app's media folder, which the allowlist names on Windows and Android:"},
+          {"id":"allowed","component":"Image","url":"{0}","description":"A table set for two"},
+          {"id":"blockedText","component":"Text","text":"From a host the allowlist does not name:"},
+          {"id":"blocked","component":"Image","url":"https://tracker.example/pixel.png","description":"A tracking pixel"}
+        ]
+        """;
+
+    /// <summary>
+    /// A processor for this page only, so the demo does not mix with the chat's surfaces.
+    /// </summary>
+    private readonly MessageProcessor _processor = new([BasicCatalog.Create()]);
+
+    /// <summary>
+    /// Creates the demo surface and its data, as if an agent had sent them. The app's own image is addressed from the
+    /// web view's base address, which differs by platform.
+    /// </summary>
+    protected override void OnInitialized()
+    {
+        string allowedUrl = Navigation.ToAbsoluteUri("media/allowed.svg").AbsoluteUri;
+        JsonNode components = JsonNode.Parse(Components.Replace("{0}", allowedUrl, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException("The demo's components are not JSON.");
+        _processor.Process(new JsonObject
+        {
+            ["version"] = "1.0",
+            ["createSurface"] = new JsonObject
+            {
+                ["surfaceId"] = SurfaceId,
+                ["catalogId"] = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            },
+        });
+        _processor.Process(new JsonObject
+        {
+            ["version"] = "1.0",
+            ["updateComponents"] = new JsonObject { ["surfaceId"] = SurfaceId, ["components"] = components },
+        });
+        _processor.Process(new JsonObject
+        {
+            ["version"] = "1.0",
+            ["updateDataModel"] = new JsonObject
+            {
+                ["surfaceId"] = SurfaceId,
+                ["path"] = "/",
+                ["value"] = new JsonObject { ["name"] = "", ["agree"] = false, ["date"] = "", ["time"] = "", ["dateTime"] = "" },
+            },
+        });
+    }
+
+    /// <summary>
+    /// Releases the page's processor.
+    /// </summary>
+    public void Dispose() => _processor.Dispose();
+}
