@@ -1,80 +1,152 @@
 name: CI
 
 on:
-    pull_request:
-        branches: [main]
-    push:
-        branches: [main]
-    workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
-    contents: read
+  contents: read
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
-    DOTNET_NOLOGO: true
-    DOTNET_CLI_TELEMETRY_OPTOUT: true
-    DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-    build-and-test:
-        name: Build and test
-        runs-on: ubuntu-latest
-        timeout-minutes: 20
-        steps:
-            - name: Check out
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-            - name: Set up .NET
-              uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-              with:
-                  global-json-file: global.json
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
-            - name: Restore
-              run: dotnet restore
+      - name: Restore
+        run: dotnet restore
 
-            # Warnings are errors and code style is enforced in the build (Directory.Build.props).
-            - name: Build
-              run: dotnet build --configuration Release --no-restore
+      # Warnings are errors and code style is enforced in the build (Directory.Build.props).
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
 
-            - name: Test
-              run: dotnet test --configuration Release --no-build --logger "trx;LogFilePrefix=results" --results-directory TestResults
+      - name: Test
+        run: dotnet test --configuration Release --no-build --logger "trx;LogFilePrefix=results" --results-directory TestResults
 
-            # Trims the WebAssembly sample; any trim warning from the packages or the app fails the publish.
-            - name: Publish the WebAssembly sample with trimming
-              run: dotnet publish samples/BlazorWasmSample --configuration Release
+      # Trims the WebAssembly sample; any trim warning from the packages or the app fails the publish.
+      - name: Publish the WebAssembly sample with trimming
+        run: dotnet publish samples/BlazorWasmSample --configuration Release
 
-            - name: Upload test results
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: test-results
-                  path: TestResults/*.trx
-                  if-no-files-found: ignore
+      # Packs the four packages under src with their symbol packages, so a packaging error fails every run, not
+      # only a release. Each is named, because packing the solution warns about every sample it cannot pack.
+      - name: Pack
+        run: |
+          for project in src/*/*.csproj; do
+            dotnet pack "$project" --configuration Release --no-build --output artifacts/packages
+          done
 
-    # The MAUI workload is not available on the Linux runner, so the MAUI sample, which is not in the solution, builds here.
-    maui-sample:
-        name: Build the MAUI sample
-        runs-on: windows-latest
-        timeout-minutes: 30
-        steps:
-            - name: Check out
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
+      # For the publish job: the packages built and tested here are the ones it publishes.
+      - name: Upload the packages
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/packages
+          if-no-files-found: error
 
-            - name: Set up .NET
-              uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-              with:
-                  global-json-file: global.json
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: ignore
 
-            - name: Install the MAUI workload
-              run: dotnet workload install maui-windows
+  # The MAUI workload is not available on the Linux runner, so the MAUI sample, which is not in the solution, builds here.
+  maui-sample:
+    name: Build the MAUI sample
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-            - name: Build
-              run: dotnet build samples/MauiSample --configuration Release --framework net10.0-windows10.0.19041.0
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the MAUI workload
+        run: dotnet workload install maui-windows
+
+      - name: Build
+        run: dotnet build samples/MauiSample --configuration Release --framework net10.0-windows10.0.19041.0
+
+  # Publishes the packages of a v* tag through NuGet Trusted Publishing: GitHub signs a token that names this repository
+  # and this workflow file, and nuget.org exchanges it for an API key that is valid for an hour, so no key is stored.
+  # The policy on nuget.org names the repository and this file; renaming either needs the policy updated.
+  #
+  # The job is separate so that only it may request the token, since the other jobs run the code of pull requests. It
+  # runs only after both of them pass.
+  publish:
+    name: Publish to NuGet
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: [build-and-test, maui-sample]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: nuget # a required reviewer on this environment in the repository settings makes every release wait for approval
+    permissions:
+      id-token: write # lets the job request the token from GitHub
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      # A tag that is not the packages' version would publish nothing new (--skip-duplicate) or the wrong version:
+      # every package must carry the tag's version, v0.1.0-preview.1 for 0.1.0-preview.1.
+      - name: Check the packages' version against the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for package in BlazorA2UI.Core BlazorA2UI BlazorA2UI.Agent BlazorA2UI.Agent.AspNetCore; do
+            for file in "artifacts/$package.$version.nupkg" "artifacts/$package.$version.snupkg"; do
+              if [ ! -f "$file" ]; then
+                echo "::error::$file is missing; the tag $GITHUB_REF_NAME does not match <Version> in Directory.Build.props."
+                ls artifacts
+                exit 1
+              fi
+            done
+          done
+
+      - name: Log in to NuGet
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: mo.esmp # the nuget.org profile name that owns the policy, not an email address
+
+      # Pushes each .snupkg beside its .nupkg as well.
+      - name: Publish
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

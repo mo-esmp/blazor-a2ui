@@ -1,0 +1,78 @@
+# Changelog
+
+What changed in each release of the packages `BlazorA2UI.Core`, `BlazorA2UI`, `BlazorA2UI.Agent`
+and `BlazorA2UI.Agent.AspNetCore`. The four always carry the same version. Versions follow
+[semantic versioning](https://semver.org); until 1.0 the public API may change between previews,
+and such a change is listed here as breaking.
+
+## Unreleased
+
+## 0.1.0-preview.1 (2026-11-29)
+
+The first release, for .NET 10. It implements [A2UI](https://a2ui.org) v1.0 and its basic
+catalog, on both sides of the protocol.
+
+### BlazorA2UI.Core
+
+- **The protocol engine, with no UI dependency:** messages, the data model and JSON Pointers,
+  bindings (`{"@path"}`) and calls (`{"@call"}`), expressions, catalogs and validation.
+  `MessageProcessor` takes JSON Lines, arrays or single objects as they stream in.
+- **Passes the A2UI conformance suites** (`conformance/core`): expressions, functions, data model,
+  data context, reserved keys, validation, `@index`, the message processor and validator,
+  composition, error responses, multiple catalogs, `addCatalog` and agent function routing.
+- **The basic catalog's 18 components and 14 functions.** A function the catalog does not
+  implement goes to the agent with `callAgentFunction`; the agent can call the renderer's own
+  functions with `callRendererFunction`.
+- **Malformed input never throws** out of `Process` or `ProcessLine`. It becomes an A2UI error
+  report with the spec's code, the surface id and the path, and a rejected message changes
+  nothing.
+- **Every message is bounded:** nesting depth, component counts, tree depth, list indices,
+  pending agent calls and call timeouts. Regular expressions from a message use the A2UI regex
+  dialect, with no backreferences or lookaround, checks for nested quantifiers, length limits and
+  a match timeout. `openUrl` accepts only `http` and `https`, and only from a user action.
+- **Trimmable,** so a Blazor WebAssembly app can publish with trimming.
+
+### BlazorA2UI
+
+- **The basic catalog as Razor components,** registered with `AddA2UI` and drawn by
+  `A2UISurface`. A custom catalog maps its components to your own Razor components, and any
+  component can be turned off.
+- **Opening an answer never makes the browser fetch anything.** `Image`, `Video` and
+  `AudioPlayer` load only through the media allowlist the host registers; without one they render
+  a blocked placeholder.
+- **No model value reaches an inline style, raw HTML or JavaScript.** Layout options are
+  enumerations mapped to the classes in `a2ui.css`. The only script is `a2ui.js`, the focus
+  helpers of `Modal`.
+- **`A2UIAgentClient`** connects a surface to an agent endpoint over `HttpClient`, as JSON Lines
+  or server-sent events, and sends the user's actions back.
+- **Works in Blazor Server, WebAssembly and .NET MAUI Blazor Hybrid,** and is trimmable.
+
+### BlazorA2UI.Agent
+
+- **Typed builders for the basic catalog's components and for messages,** and a JSON Lines
+  writer. A nested component tree is flattened into the wire format.
+- **A validator that checks messages the way a renderer would,** before they are sent.
+- **`A2UIPromptBuilder`** writes the part of a system prompt that teaches a model to answer
+  with A2UI, and `A2UIResponseParser` and `A2UIResponseStream` read the answer back into text
+  and messages, in the format of Google's Python agent SDK.
+- **`A2UIRendererMessageProcessor`** checks and routes what the renderer sends back: actions,
+  agent function calls, answers to renderer function calls and errors.
+- The package depends on nothing but `BlazorA2UI.Core`.
+
+### BlazorA2UI.Agent.AspNetCore
+
+- **`MapA2UIAgent`** maps one `POST` endpoint that runs the agent's turns and streams its
+  messages as JSON Lines or server-sent events, checking each one before it is sent.
+- **Conversations** keep their surfaces and pending renderer calls between requests, expire
+  when idle, and belong to the user who started them.
+- **Every request is bounded** in size and message count, and an exception in a turn never
+  reaches the client.
+- The package adds only the ASP.NET Core shared framework.
+
+### All four
+
+- **Source Link and symbol packages:** the debugger steps into the sources of the commit that
+  built a package, and its symbols are on nuget.org.
+- Samples: an [agent](samples/SampleAgent) on the endpoint, and
+  [Blazor Server](samples/BlazorServerSample), [WebAssembly](samples/BlazorWasmSample) and
+  [.NET MAUI](samples/MauiSample) apps that render it.

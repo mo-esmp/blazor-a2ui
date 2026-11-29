@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <PackageId>BlazorA2UI</PackageId>
     <Description>Blazor components for A2UI v1.0: renders agent-generated surfaces with native Razor components, a host-controlled media allowlist and class-only styling.</Description>
     <RootNamespace>BlazorA2UI</RootNamespace>

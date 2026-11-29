@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <PackageId>BlazorA2UI.Agent.AspNetCore</PackageId>
     <Description>An ASP.NET Core endpoint for A2UI v1.0 agents: it receives the renderer's messages, runs the agent's turn and streams its messages back as JSON Lines or server-sent events, checking each one the way a renderer would.</Description>
     <RootNamespace>BlazorA2UI.Agent</RootNamespace>

@@ -1,18 +1,20 @@
 # blazor-a2ui
 
 [![CI](https://github.com/mo-esmp/blazor-a2ui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mo-esmp/blazor-a2ui/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/vpre/BlazorA2UI?label=nuget)](https://www.nuget.org/packages/BlazorA2UI)
 
 A Blazor renderer for [A2UI](https://a2ui.org) **v1.0**, the Agent-to-UI protocol: an agent
 streams JSON messages that describe a UI, and the renderer draws it with native components,
 keeps a data model, and sends the user's actions back.
 
-> **Status: preview.** The protocol core (`BlazorA2UI.Core`) passes Google's conformance
+> **Status: preview, installable from NuGet.** The protocol core (`BlazorA2UI.Core`) passes Google's conformance
 > suites, and the Razor components (`BlazorA2UI`) render the whole basic catalog. The agent side
 > (`BlazorA2UI.Agent`) has its builders, validator, LLM prompts and response parsing, and the
 > messages that flow back from the renderer, `BlazorA2UI.Agent.AspNetCore` serves an agent
 > over HTTP, and `A2UIAgentClient` connects a Blazor app to it. A sample agent runs it all, and
 > Blazor Server and WebAssembly samples render it.
-> Names may still change before the first release.
+> Until 1.0 the public API may change between previews; [CHANGELOG.md](CHANGELOG.md) lists
+> every change, and every breaking one.
 >
 > | Part | Package | State |
 > | --- | --- | --- |
@@ -104,7 +106,7 @@ inherits `A2UIComponentBase`, with `options.Components.Register<MyChart>("Chart"
 **1. Add the package:**
 
 ```sh
-dotnet add package BlazorA2UI
+dotnet add package BlazorA2UI --prerelease
 ```
 
 **2. Register the services in `Program.cs`:**
@@ -222,6 +224,17 @@ The components run in a `BlazorWebView` as they are. What differs from a browser
   does not accept (it takes only http and https), so allow an https host for media instead.
 
 The [MAUI sample](samples/MauiSample/README.md) shows all of these.
+
+## Packages
+
+| Package | Install it in | |
+| --- | --- | --- |
+| [`BlazorA2UI`](https://www.nuget.org/packages/BlazorA2UI) | A Blazor app that renders A2UI. It brings `BlazorA2UI.Core`. | `dotnet add package BlazorA2UI --prerelease` |
+| [`BlazorA2UI.Core`](https://www.nuget.org/packages/BlazorA2UI.Core) | Code that processes A2UI messages without Blazor. | `dotnet add package BlazorA2UI.Core --prerelease` |
+| [`BlazorA2UI.Agent`](https://www.nuget.org/packages/BlazorA2UI.Agent) | An agent that builds, checks and sends A2UI messages. | `dotnet add package BlazorA2UI.Agent --prerelease` |
+| [`BlazorA2UI.Agent.AspNetCore`](https://www.nuget.org/packages/BlazorA2UI.Agent.AspNetCore) | An ASP.NET Core app that serves an agent over HTTP. It brings `BlazorA2UI.Agent`. | `dotnet add package BlazorA2UI.Agent.AspNetCore --prerelease` |
+
+The four packages carry the same version, with Source Link and symbol packages.
 
 ## Projects
 
@@ -471,7 +484,7 @@ an `error` event if the turn fails. The turn ends when the response ends.
 - **Browsers on another origin** need a CORS policy that allows the app's origin and exposes the
   `A2UI-Conversation` header: `policy.WithOrigins("https://my-app").AllowAnyHeader().WithMethods("POST").WithExposedHeaders("A2UI-Conversation")`.
 
-## Using the core directly (available now)
+## Using the core directly
 
 ```csharp
 using BlazorA2UI.Catalogs;

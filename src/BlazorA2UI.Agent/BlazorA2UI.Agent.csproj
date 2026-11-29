@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <PackageId>BlazorA2UI.Agent</PackageId>
     <Description>Agent-side helpers for A2UI v1.0: typed component builders for the basic catalog, message builders, a JSONL writer, a validator that checks messages the way a renderer would, handling of the messages a renderer sends back, renderer function calls, and LLM prompt generation and response parsing.</Description>
     <RootNamespace>BlazorA2UI</RootNamespace>
