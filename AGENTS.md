@@ -8,7 +8,9 @@
   functions, catalogs, validation, and calls in both directions (`callAgentFunction` and `callRendererFunction`). It has
   no UI dependency.
 * `src/BlazorA2UI` (package `BlazorA2UI`) holds the basic catalog as Razor components and enforces the rendering rules
-  below. Its `A2UIAgentClient` connects the scoped processor to an agent endpoint over `HttpClient`.
+  below. Its `A2UIAgentClient` connects the scoped processor to an agent endpoint over `HttpClient`. Its only
+  JavaScript is `wwwroot/a2ui.js`, the focus helpers `Modal` imports; they receive only rendered elements, and the
+  modal falls back to `FocusAsync` where they cannot run.
 * `src/BlazorA2UI.Agent` (package `BlazorA2UI.Agent`) is for the agent side: component and message builders, a JSONL
   writer, a validator, the LLM prompt builder and response parsers, the processor for messages from the renderer
   (actions, errors, agent functions) and renderer function calls. It depends on nothing but the core.
@@ -27,8 +29,9 @@
   namespace, as in the MAUI template, because a namespace ending in `Android` or `iOS` would hide the platform's own.
 * `tests/BlazorA2UI.Core.Tests` holds the unit tests and the conformance tests. `tests/BlazorA2UI.Tests`,
   `tests/BlazorA2UI.Agent.Tests`, `tests/BlazorA2UI.Agent.AspNetCore.Tests`, `tests/BlazorA2UI.SampleAgent.Tests`,
-  `tests/BlazorA2UI.BlazorServerSample.Tests` and `tests/BlazorA2UI.BlazorWasmSample.Tests` test the components, the
-  agent side, the endpoint and the samples. The endpoint and sample agent tests run Kestrel on a free local port, so
+  `tests/BlazorA2UI.BlazorServerSample.Tests`, `tests/BlazorA2UI.BlazorWasmSample.Tests` and
+  `tests/BlazorA2UI.MauiSample.Tests` test the components, the agent side, the endpoint and the samples; the MAUI one
+  links the sample's code that has no MAUI dependency. The endpoint and sample agent tests run Kestrel on a free local port, so
   they need no test-host package.
 
 ## Safety

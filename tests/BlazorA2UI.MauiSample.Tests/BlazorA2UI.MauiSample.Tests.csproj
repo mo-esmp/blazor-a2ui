@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>BlazorA2UI.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      The MAUI sample needs the MAUI workload, which the Linux CI runner does not have, so its code without a MAUI
+      dependency is linked here and tested on every platform.
+    -->
+    <Compile Include="..\..\samples\MauiSample\WebUrls.cs" Link="MauiSample\WebUrls.cs" />
+    <Compile Include="..\..\samples\MauiSample\SampleRendererOptions.cs" Link="MauiSample\SampleRendererOptions.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+</Project>

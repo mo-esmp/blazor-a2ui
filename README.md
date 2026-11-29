@@ -52,10 +52,13 @@ To report a vulnerability, or for the full security model, see [SECURITY.md](SEC
 
 ## Hosting models
 
-The core has no UI dependency, and the components use only standard Blazor features: no
-JavaScript of their own (`Modal` moves focus with Blazor's built-in `FocusAsync`) and no inline
-styles. So the same packages are meant to work in every Blazor
-hosting model:
+The core has no UI dependency, and the components use only standard Blazor features and no inline
+styles. The one piece of JavaScript is `a2ui.js`, a module that `Modal` imports on first use to
+find the first and last controls in its dialog and in its trigger, so Tab and Shift+Tab wrap
+inside the dialog and closing it focuses the button that opened it. It receives only elements the
+component rendered, never a value from a message. Where it cannot run, `Modal` falls back to
+Blazor's built-in `FocusAsync`. So the same packages are meant to work in every Blazor hosting
+model:
 
 | Hosting model | Supported |
 | --- | --- |
@@ -239,6 +242,7 @@ The [MAUI sample](samples/MauiSample/README.md) shows all of these.
 | `samples/BlazorWasmSample` | | A standalone Blazor WebAssembly app with the same pages, calling the agent across origins and published with trimming. See its [README](samples/BlazorWasmSample/README.md). |
 | `tests/BlazorA2UI.BlazorWasmSample.Tests` | | bUnit tests for its pages, and tests for its renderer wiring and settings. |
 | `samples/MauiSample` | | A .NET MAUI Blazor Hybrid app with the chat and a page of web-view checks. Not in the solution, as it needs the MAUI workload; CI builds it on Windows. See its [README](samples/MauiSample/README.md). |
+| `tests/BlazorA2UI.MauiSample.Tests` | | Tests for the MAUI sample's code that has no MAUI dependency: the launcher's URL check and the settings. |
 
 ## Building UI on the agent side
 

@@ -23,6 +23,10 @@ dotnet run --project samples/SampleAgent
 ```
 
 It listens on `https://localhost:7080` and `http://localhost:5080`, and the endpoint is `/a2ui`.
+In development (`appsettings.Development.json`) it also accepts requests addressed to `10.0.2.2`,
+the Android emulator's name for the computer, so the [MAUI sample](../MauiSample/README.md) can
+reach it from the emulator.
+
 Try it without a renderer:
 
 ```bash

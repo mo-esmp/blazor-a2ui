@@ -49,12 +49,13 @@ internal sealed class SampleAgentHost : IAsyncDisposable
     /// <returns>The started host.</returns>
     /// <param name="today">The date the agent's clock shows.</param>
     /// <param name="chat">The chat client to use, or null for the offline script.</param>
-    public static async Task<SampleAgentHost> StartAsync(DateOnly today, IChatClient? chat = null)
+    /// <param name="environment">The hosting environment, which picks the settings file layered on the base one.</param>
+    public static async Task<SampleAgentHost> StartAsync(DateOnly today, IChatClient? chat = null, string environment = "Production")
     {
         string[] args =
         [
             "--urls=http://127.0.0.1:0",
-            "--environment=Production",
+            $"--environment={environment}",
             $"--{SampleAgentOptions.Section}:RendererOrigins:0={RendererOrigin}",
         ];
         WebApplication app = SampleAgentApp.Create(args, services =>

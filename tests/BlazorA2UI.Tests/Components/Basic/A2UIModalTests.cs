@@ -20,6 +20,25 @@ public sealed class A2UIModalTests
         """;
 
     /// <summary>
+    /// A modal whose dialog holds controls, so it has a first and a last tab stop of its own.
+    /// </summary>
+    private const string FormTree = """
+        [
+          {"id":"root","component":"Modal","trigger":"open","content":"form"},
+          {"id":"open","component":"Button","child":"openLabel","action":{"event":{"name":"opened"}}},
+          {"id":"openLabel","component":"Text","text":"Open"},
+          {"id":"form","component":"Column","children":["name","agree"]},
+          {"id":"name","component":"TextField","label":"Name","value":{"@path":"/name"}},
+          {"id":"agree","component":"CheckBox","label":"I agree","value":{"@path":"/agree"}}
+        ]
+        """;
+
+    /// <summary>
+    /// The data for <see cref="FormTree"/>.
+    /// </summary>
+    private const string FormData = """{"name":"","agree":false}""";
+
+    /// <summary>
     /// Proves that opening the modal moves focus into the dialog and surrounds it with focus guards that keep
     /// Tab inside.
     /// </summary>
@@ -41,23 +60,57 @@ public sealed class A2UIModalTests
     }
 
     /// <summary>
-    /// Proves that Escape closes the modal and focus returns to the trigger.
+    /// Proves that Escape closes the modal and, when the focus helpers cannot run, focus returns to the trigger's
+    /// wrapper.
     /// </summary>
     [Fact]
-    public void KeyDown_Escape_ClosesAndRestoresFocus()
+    public void KeyDown_EscapeWithoutHelpers_ClosesAndFocusesTriggerWrapper()
     {
         // Arrange
         using A2UITestHost host = new();
         host.Load(Tree);
         IRenderedComponent<A2UISurface> surface = host.Render();
         surface.Find(".a2ui-modal-trigger").Click();
+        string[] dialogIds = [ReferenceId(surface, "[role=dialog]"), ReferenceId(surface, ".a2ui-modal-close")];
 
         // Act
         surface.Find("[role=dialog]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
 
         // Assert
         surface.FindAll("[role=dialog]").ShouldBeEmpty();
-        host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 2);
+        // As in KeyDown_Escape_FocusesTriggerControl, the trigger's wrapper is the captured element that is neither
+        // the dialog nor its close button.
+        string focusedId = LastFocusedId(host);
+        focusedId.ShouldNotBeNullOrEmpty();
+        focusedId.ShouldNotBeOneOf(dialogIds);
+    }
+
+    /// <summary>
+    /// Proves that Escape returns focus to the control that opened the modal: the helpers focus the trigger's first tab
+    /// stop, its button, and the wrapper is not focused.
+    /// </summary>
+    [Fact]
+    public void KeyDown_Escape_FocusesTriggerControl()
+    {
+        // Arrange
+        using A2UITestHost host = new();
+        BunitJSModuleInterop module = SetUpHelpers(host);
+        host.Load(FormTree, FormData);
+        IRenderedComponent<A2UISurface> surface = host.Render();
+        surface.Find(".a2ui-modal-trigger button").Click();
+        string[] dialogIds = [ReferenceId(surface, "[role=dialog]"), ReferenceId(surface, ".a2ui-modal-close")];
+
+        // Act
+        surface.Find("[role=dialog]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        // Assert
+        surface.FindAll("[role=dialog]").ShouldBeEmpty();
+        // The trigger's wrapper is the modal's only other captured element; bUnit does not print its id, because it was
+        // captured in the first render, so it is known as the one that is neither the dialog nor its close button.
+        string focusedId = HelperTargetId(module, A2UIModal.FocusFirst);
+        focusedId.ShouldNotBeNullOrEmpty();
+        focusedId.ShouldNotBeOneOf(dialogIds);
+        host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 1);
     }
 
     /// <summary>
@@ -79,11 +132,57 @@ public sealed class A2UIModalTests
     }
 
     /// <summary>
-    /// Proves that Tab past the close button, the dialog's last element, reaches the trailing guard, which sends
-    /// focus to the dialog, so the next Tab starts again at the first field.
+    /// Proves that Tab past the dialog's last control reaches the trailing guard, which focuses the dialog's first
+    /// control directly, so no Tab stop lands on the dialog itself.
     /// </summary>
     [Fact]
-    public void Focus_TrailingGuard_FocusesDialog()
+    public void Focus_TrailingGuard_FocusesFirstControl()
+    {
+        // Arrange
+        using A2UITestHost host = new();
+        BunitJSModuleInterop module = SetUpHelpers(host);
+        host.Load(FormTree, FormData);
+        IRenderedComponent<A2UISurface> surface = host.Render();
+        surface.Find(".a2ui-modal-trigger").Click();
+
+        // Act
+        surface.FindAll(".a2ui-focus-guard")[1].Focus();
+
+        // Assert
+        HelperTargetId(module, A2UIModal.FocusFirst).ShouldBe(ReferenceId(surface, "[role=dialog]"));
+        module.VerifyNotInvoke(A2UIModal.FocusLast);
+        host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 1);
+    }
+
+    /// <summary>
+    /// Proves that Shift+Tab past the dialog's first control reaches the leading guard, which focuses the dialog's last
+    /// control.
+    /// </summary>
+    [Fact]
+    public void Focus_LeadingGuard_FocusesLastControl()
+    {
+        // Arrange
+        using A2UITestHost host = new();
+        BunitJSModuleInterop module = SetUpHelpers(host);
+        host.Load(FormTree, FormData);
+        IRenderedComponent<A2UISurface> surface = host.Render();
+        surface.Find(".a2ui-modal-trigger").Click();
+
+        // Act
+        surface.FindAll(".a2ui-focus-guard")[0].Focus();
+
+        // Assert
+        HelperTargetId(module, A2UIModal.FocusLast).ShouldBe(ReferenceId(surface, "[role=dialog]"));
+        module.VerifyNotInvoke(A2UIModal.FocusFirst);
+        host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 1);
+    }
+
+    /// <summary>
+    /// Proves that when the focus helpers cannot run, the trailing guard still keeps focus inside by focusing the
+    /// dialog, so the next Tab reaches the first control.
+    /// </summary>
+    [Fact]
+    public void Focus_TrailingGuardWithoutHelpers_FocusesDialog()
     {
         // Arrange
         using A2UITestHost host = new();
@@ -100,11 +199,11 @@ public sealed class A2UIModalTests
     }
 
     /// <summary>
-    /// Proves that Shift+Tab past the dialog's first field reaches the leading guard, which wraps focus to the close
-    /// button, the dialog's last element, instead of leaving the dialog.
+    /// Proves that when the focus helpers cannot run, the leading guard still keeps focus inside by focusing the close
+    /// button, the dialog's last element.
     /// </summary>
     [Fact]
-    public void Focus_LeadingGuard_FocusesCloseButton()
+    public void Focus_LeadingGuardWithoutHelpers_FocusesCloseButton()
     {
         // Arrange
         using A2UITestHost host = new();
@@ -140,12 +239,34 @@ public sealed class A2UIModalTests
     }
 
     /// <summary>
+    /// Sets up the focus helpers' module so that each helper reports that it moved focus.
+    /// </summary>
+    /// <param name="host">The host whose JavaScript calls are planned.</param>
+    /// <returns>The module, whose calls the test verifies.</returns>
+    private static BunitJSModuleInterop SetUpHelpers(A2UITestHost host)
+    {
+        BunitJSModuleInterop module = host.Context.JSInterop.SetupModule(A2UIModal.FocusModule);
+        module.Setup<bool>(A2UIModal.FocusFirst, _ => true).SetResult(true);
+        module.Setup<bool>(A2UIModal.FocusLast, _ => true).SetResult(true);
+        return module;
+    }
+
+    /// <summary>
+    /// Gets the id of the container that the one call to a focus helper searched.
+    /// </summary>
+    /// <param name="module">The focus helpers' module.</param>
+    /// <param name="helper">The helper's name.</param>
+    /// <returns>The container's element reference id.</returns>
+    private static string HelperTargetId(BunitJSModuleInterop module, string helper) =>
+        ((ElementReference)module.VerifyInvoke(helper).Arguments[0]!).Id; // Each helper always receives the container.
+
+    /// <summary>
     /// Gets the id of the element that the last <c>FocusAsync</c> call focused.
     /// </summary>
     /// <param name="host">The host whose JavaScript calls are recorded.</param>
     /// <returns>The element reference's id.</returns>
     private static string LastFocusedId(A2UITestHost host) =>
-        ((ElementReference)host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 2)[^1].Arguments[0]!).Id; // FocusAsync always passes the element.
+        ((ElementReference)host.Context.JSInterop.VerifyFocusAsyncInvoke(calledTimes: 2)[^1].Arguments[0]!).Id; // FocusAsync always passes the element; the first call focused the dialog on opening.
 
     /// <summary>
     /// Gets the element reference id that bUnit renders on an element captured with <c>@ref</c>.

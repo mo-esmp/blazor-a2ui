@@ -256,6 +256,34 @@ public sealed class SampleAgentAppTests
     }
 
     /// <summary>
+    /// Proves that in development the agent answers a request whose <c>Host</c> is the Android emulator's alias for the
+    /// computer, <c>10.0.2.2</c>, which the emulator keeps when it forwards to localhost, and that outside development
+    /// the host filter still refuses it.
+    /// </summary>
+    /// <param name="environment">The hosting environment.</param>
+    /// <param name="expected">The status the agent answers with.</param>
+    [Theory]
+    [InlineData("Development", HttpStatusCode.OK)]
+    [InlineData("Production", HttpStatusCode.BadRequest)]
+    public async Task Post_AndroidEmulatorHost_AllowedOnlyInDevelopment(string environment, HttpStatusCode expected)
+    {
+        // Arrange
+        await using SampleAgentHost host = await SampleAgentHost.StartAsync(s_today, environment: environment);
+        using HttpClient http = new();
+        using HttpRequestMessage request = new(HttpMethod.Post, host.Endpoint)
+        {
+            Content = new StringContent("""{"text":"Hello"}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Host = "10.0.2.2:5080";
+
+        // Act
+        using HttpResponseMessage response = await http.SendAsync(request);
+
+        // Assert
+        response.StatusCode.ShouldBe(expected);
+    }
+
+    /// <summary>
     /// Proves that the sample uses the offline script without an API key and the configured model with one.
     /// </summary>
     [Fact]
