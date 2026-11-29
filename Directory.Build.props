@@ -7,16 +7,36 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+    <!-- Normalizes the source paths in the PDBs, so a build on CI does not carry the runner's folders. -->
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- Only the four packages under src set IsPackable; samples and tests are never packed. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- Every package carries the same version, and a v* tag publishes them when it matches this one (ci.yml). -->
   <PropertyGroup>
-    <Version>0.1.0-preview</Version>
+    <Version>0.1.0-preview.1</Version>
     <Authors>Mohsen Esmailpour</Authors>
+    <Copyright>Copyright (c) 2026 Mohsen Esmailpour</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/mo-esmp/blazor-a2ui</PackageProjectUrl>
     <RepositoryUrl>https://github.com/mo-esmp/blazor-a2ui</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>blazor;a2ui;agent;generative-ui;llm</PackageTags>
-    <Copyright>Copyright (c) 2026 Mohsen Esmailpour</Copyright>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReleaseNotes>https://github.com/mo-esmp/blazor-a2ui/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <!-- Source Link, which the .NET SDK includes for GitHub: the PDBs point at the sources of the commit that built them. -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
+
+  <!-- Items are evaluated after every property, so the condition sees the IsPackable that the project sets. -->
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)assets/icon.png" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 </Project>

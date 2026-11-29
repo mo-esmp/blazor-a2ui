@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- BlazorA2UI: a surface the agent describes, a card with a heading, a text field and a button, between JSON braces. -->
+  <rect width="128" height="128" rx="24" fill="#3B1D8F"/>
+  <g fill="none" stroke="#B9A6FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M24 30 Q16 30 16 38 V56 Q16 64 10 64 Q16 64 16 72 V90 Q16 98 24 98"/>
+    <path d="M104 30 Q112 30 112 38 V56 Q112 64 118 64 Q112 64 112 72 V90 Q112 98 104 98"/>
+  </g>
+  <rect x="30" y="28" width="68" height="72" rx="10" fill="#FFFFFF"/>
+  <rect x="40" y="39" width="36" height="8" rx="4" fill="#512BD4"/>
+  <rect x="40" y="56" width="48" height="12" rx="4" fill="none" stroke="#9C8AD9" stroke-width="3"/>
+  <rect x="54" y="78" width="34" height="12" rx="6" fill="#512BD4"/>
+</svg>

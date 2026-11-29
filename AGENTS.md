@@ -145,6 +145,16 @@ Follow `.editorconfig`. These rules add to it:
 * Third-party code or data (spec text, ported parsers, conformance suites) keeps its license and is listed in
   `THIRD-PARTY-NOTICES.md`.
 
+## Releases
+
+* The four packages under `src` carry one version, `<Version>` in `Directory.Build.props`. Samples and tests are never
+  packed.
+* A change that a package user would notice adds a line under `## Unreleased` in `CHANGELOG.md`, in the pull request
+  that makes it. A breaking change says so.
+* To release: set `<Version>`, move the `Unreleased` entries under a heading with the version and date, merge, then push
+  the tag `v<Version>` on that commit. CI builds, tests and packs the tag, and its `publish` job pushes the packages
+  through NuGet Trusted Publishing. It stops if a package's version is not the tag's.
+
 ## Branches, Commits & Pull Requests
 
 * Branch: `feature/<issue-number>-<brief-issue-title>`, in kebab-case, for example `feature/12-image-allowlist`.
