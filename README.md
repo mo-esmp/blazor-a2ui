@@ -13,7 +13,7 @@ keeps a data model, and sends the user's actions back.
 > messages that flow back from the renderer, `BlazorA2UI.Agent.AspNetCore` serves an agent
 > over HTTP, and `A2UIAgentClient` connects a Blazor app to it. A sample agent runs it all, and
 > Blazor Server and WebAssembly samples render it.
-> Until 1.0 the public API may change between previews; [CHANGELOG.md](CHANGELOG.md) lists
+> Until 1.0.0 is final, the public API may change between previews; [CHANGELOG.md](CHANGELOG.md) lists
 > every change, and every breaking one.
 >
 > | Part | Package | State |

@@ -2,10 +2,20 @@
 
 What changed in each release of the packages `BlazorA2UI.Core`, `BlazorA2UI`, `BlazorA2UI.Agent`
 and `BlazorA2UI.Agent.AspNetCore`. The four always carry the same version. Versions follow
-[semantic versioning](https://semver.org); until 1.0 the public API may change between previews,
-and such a change is listed here as breaking.
+[semantic versioning](https://semver.org); until 1.0.0 is final the public API may change between
+previews, and such a change is listed here as breaking.
 
 ## Unreleased
+
+## 1.0.0-preview.1 (2026-11-30)
+
+The first 1.0 preview. The packages now cover the whole of A2UI v1.0 and its basic catalog on
+both sides of the protocol, so the version moves to 1.0. The API is the one 1.0.0 is meant to
+ship; a change before 1.0.0 is final is listed here, and a breaking one says so.
+
+- No API or behavior changes since 0.1.0-preview.1. Update with
+  `dotnet add package BlazorA2UI --version 1.0.0-preview.1` (and the same for the other three
+  packages).
 
 ## 0.1.0-preview.1 (2026-11-29)
 

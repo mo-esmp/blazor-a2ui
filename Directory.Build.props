@@ -16,7 +16,7 @@
 
   <!-- Every package carries the same version, and a v* tag publishes them when it matches this one (ci.yml). -->
   <PropertyGroup>
-    <Version>0.1.0-preview.1</Version>
+    <Version>1.0.0-preview.1</Version>
     <Authors>Mohsen Esmailpour</Authors>
     <Copyright>Copyright (c) 2026 Mohsen Esmailpour</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

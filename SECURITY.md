@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-BlazorA2UI is in pre-release. Security fixes go into the latest `0.x` pre-release only.
+BlazorA2UI is in pre-release. Security fixes go into the latest `1.0.0` pre-release only.
 
-| Version                  | Supported |
-| ------------------------ | --------- |
-| 0.x (latest pre-release) | Yes       |
-| Older pre-releases       | No        |
+| Version                    | Supported |
+| -------------------------- | --------- |
+| 1.0.0 (latest pre-release) | Yes       |
+| Older pre-releases and 0.x | No        |
 
 ## Reporting a Vulnerability
 
