@@ -125,7 +125,7 @@ jobs:
           dotnet-version: 10.0.x
 
       # A tag that is not the packages' version would publish nothing new (--skip-duplicate) or the wrong version:
-      # every package must carry the tag's version, v0.1.0-preview.1 for 0.1.0-preview.1.
+      # every package must carry the tag's version, v1.0.0-preview.1 for 1.0.0-preview.1.
       - name: Check the packages' version against the tag
         run: |
           version="${GITHUB_REF_NAME#v}"
