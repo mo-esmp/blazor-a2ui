@@ -24,6 +24,12 @@ Follows the A2UI v1.0 specification and conformance suites as of a2ui-project/a2
 - `pluralize` picks `other` when the count is missing, empty or not a number, instead of `zero`.
 - The basic catalog's `length` accepts an array as well as a string, and counts its items.
 
+### BlazorA2UI
+
+- **Security:** depends on `Microsoft.AspNetCore.Components.Web` 10.0.16 instead of 10.0.0, which
+  brought `Microsoft.Extensions.Validation` 10.0.0 with a high severity advisory
+  ([GHSA-rqwp-67g9-2w53](https://github.com/advisories/GHSA-rqwp-67g9-2w53)).
+
 ## 1.0.0-preview.1 (2026-11-30)
 
 The first 1.0 preview. The packages now cover the whole of A2UI v1.0 and its basic catalog on
