@@ -7,6 +7,23 @@ previews, and such a change is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Core
+
+Follows the A2UI v1.0 specification and conformance suites as of a2ui-project/a2ui commit
+`0ceb6de`.
+
+- **Breaking:** a function name in an expression (`${name(...)}`) must be a UAX #31 identifier:
+  an XID_Start code point or `_`, then XID_Continue code points. A name with `/`, `.` or `-`, or
+  one that starts with a digit, is now a parse error, and so is an argument name that is empty or
+  does not start with XID_Start or `_`. Names starting with `@` are unchanged.
+- **Breaking:** only a function's `value` argument takes a number written as a string. Other
+  numeric arguments, such as `decimals` of `formatNumber` and `formatCurrency`, must be numbers.
+- A string such as `"Infinity"` or `"NaN"` no longer counts as a number. A number `TextField`
+  bound to the data model writes strings, so with one of these `numeric` now fails, `formatNumber`
+  and `formatCurrency` return an empty string, and `pluralize` picks `other`.
+- `pluralize` picks `other` when the count is missing, empty or not a number, instead of `zero`.
+- The basic catalog's `length` accepts an array as well as a string, and counts its items.
+
 ### BlazorA2UI
 
 - **Security:** depends on `Microsoft.AspNetCore.Components.Web` 10.0.16 instead of 10.0.0, which

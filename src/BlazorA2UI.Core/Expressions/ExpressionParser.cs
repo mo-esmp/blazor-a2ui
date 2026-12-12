@@ -300,19 +300,35 @@ internal static class ExpressionParser
     /// <exception cref="A2UIExpressionException">The argument list is malformed.</exception>
     private static JsonObject ParseFunctionCall(string name, Scanner scanner, int depth)
     {
+        // A path may hold '/', '.' and '-', a function name may not: it is a UAX #31 identifier, or a reserved '@' name.
+        // An empty name, as in '${()}', is left for evaluation to report, as before.
+        if (name.Length > 0 && !name.StartsWith('@') && !Uax31.IsIdentifier(name))
+        {
+            throw new A2UIExpressionException($"Invalid function name '{name}'");
+        }
+
         scanner.Advance(); // (
         scanner.SkipWhitespace();
         JsonObject args = new();
         while (!scanner.IsAtEnd && scanner.Peek() != ")")
         {
             int argStart = scanner.Pos;
-            while (!scanner.IsAtEnd && IsIdContinue(scanner.Peek()))
+            if (IsIdStart(scanner.Peek()))
             {
                 scanner.Advance();
+                while (!scanner.IsAtEnd && IsIdContinue(scanner.Peek()))
+                {
+                    scanner.Advance();
+                }
             }
 
             string argName = scanner.Input[argStart..scanner.Pos];
             scanner.SkipWhitespace();
+            if (argName.Length == 0 && scanner.Peek() == ":")
+            {
+                throw new A2UIExpressionException($"Expected argument name before ':' in function '{name}'");
+            }
+
             if (scanner.Peek() != ":")
             {
                 throw new A2UIExpressionException($"Expected ':' after argument name '{argName}' in function '{name}'");
@@ -442,6 +458,12 @@ internal static class ExpressionParser
     /// Whether a scanned code point is an ASCII digit.
     /// </summary>
     private static bool IsDigit(string c) => c.Length == 1 && char.IsAsciiDigit(c[0]);
+
+    /// <summary>
+    /// Whether a scanned code point can start a UAX #31 identifier: an XID_Start code point or an underscore.
+    /// </summary>
+    private static bool IsIdStart(string c) =>
+        c == "_" || (c.Length > 0 && Rune.TryGetRuneAt(c, 0, out Rune rune) && rune.Utf16SequenceLength == c.Length && Uax31.IsXidStart(rune));
 
     /// <summary>
     /// Whether a scanned code point can continue a UAX #31 identifier, so a keyword followed by one is not a keyword.

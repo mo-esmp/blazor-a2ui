@@ -348,7 +348,8 @@ public sealed class ConformanceTests
         }
 
         processor.ProcessOrThrow(new JsonObject { ["version"] = "1.0", ["createSurface"] = create });
-        if (surfaceSpec?["dataModel"] is JsonObject dm)
+        // The suite puts a function case's data model at the case level; older cases nest it in the surface.
+        if ((surfaceSpec?["dataModel"] ?? c["dataModel"]) is JsonObject dm)
         {
             processor.Surfaces["main"].DataModel.Set("/", dm);
         }
