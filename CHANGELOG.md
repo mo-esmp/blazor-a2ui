@@ -7,6 +7,12 @@ previews, and such a change is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI
+
+- **Security:** depends on `Microsoft.AspNetCore.Components.Web` 10.0.16 instead of 10.0.0, which
+  brought `Microsoft.Extensions.Validation` 10.0.0 with a high severity advisory
+  ([GHSA-rqwp-67g9-2w53](https://github.com/advisories/GHSA-rqwp-67g9-2w53)).
+
 ## 1.0.0-preview.1 (2026-11-30)
 
 The first 1.0 preview. The packages now cover the whole of A2UI v1.0 and its basic catalog on
