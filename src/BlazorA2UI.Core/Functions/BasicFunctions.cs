@@ -391,8 +391,13 @@ public static partial class BasicFunctions
     /// </summary>
     private static JsonNode? Pluralize(FunctionInvocation i, CultureInfo culture)
     {
-        double n = A2UIValues.ToDouble(i.Arg("value")) ?? 0;
         string? Pick(string key) => i.Args.ContainsKey(key) ? A2UIValues.ToDisplayString(i.Args[key]) : null;
+
+        // A missing, empty or unparseable count has no plural category, so it takes the other form.
+        if (A2UIValues.ToDouble(i.Arg("value")) is not { } n)
+        {
+            return Pick("other") ?? string.Empty;
+        }
 
         // Exact matches for 0, 1 and 2 win when the agent supplied them.
         string? exact = n switch { 0 => Pick("zero"), 1 => Pick("one"), 2 => Pick("two"), _ => null };

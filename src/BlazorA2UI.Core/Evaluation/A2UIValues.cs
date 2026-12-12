@@ -146,7 +146,8 @@ public static class A2UIValues
                 return double.Parse(v.ToJsonString(), CultureInfo.InvariantCulture);
             case JsonValueKind.String:
                 string s = v.GetValue<string>().Trim();
-                return s.Length > 0 && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+                // A number a user typed into a bound text field arrives as a string. "Infinity" and "NaN" parse, but are not numbers here.
+                return s.Length > 0 && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && double.IsFinite(parsed)
                     ? parsed
                     : null;
             default:

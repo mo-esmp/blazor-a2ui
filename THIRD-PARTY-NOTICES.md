@@ -6,7 +6,7 @@ from the projects below, under their own licenses.
 ## A2UI (Google LLC), Apache License 2.0
 
 Source: https://github.com/a2ui-project/a2ui (formerly github.com/google/A2UI), commit
-`a23b19c4f2102695c506adb7d1ded1f5f81a7688`.
+`0ceb6de7831fef6e3028c7f6531ba9e9a7d0637e`.
 
 Copyright 2024–2026 Google LLC. Licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0). A copy of the license is in

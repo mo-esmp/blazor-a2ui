@@ -11,6 +11,11 @@ namespace BlazorA2UI.Evaluation;
 internal static class ArgsSchema
 {
     /// <summary>
+    /// The argument that a <c>DynamicNumber</c> may also fill with a numeric string.
+    /// </summary>
+    private const string ValueArgument = "value";
+
+    /// <summary>
     /// Fills missing arguments from their schema defaults (nested defaults too) and coerces <c>DynamicBoolean</c> values, changing <paramref name="args"/> in place.
     /// </summary>
     public static void ApplyDefaultsAndCoerce(JsonObject schema, JsonObject args)
@@ -216,8 +221,11 @@ internal static class ArgsSchema
             }
         }
         else if (IsRef(prop, "DynamicNumber")
-                 && (kind is not (JsonValueKind.Number or JsonValueKind.String) || literal && A2UIValues.ToDouble(value) is null))
+                 && (kind is not (JsonValueKind.Number or JsonValueKind.String)
+                     || kind == JsonValueKind.String && (key != ValueArgument || literal && A2UIValues.ToDouble(value) is null)))
         {
+            // Only a function's 'value' takes a number written as a string, which is what a number field bound to the data model holds
+            // (numeric, pluralize, formatNumber and formatCurrency); other numeric arguments such as 'decimals' stay numbers.
             return $"argument '{key}' must be a number";
         }
 
