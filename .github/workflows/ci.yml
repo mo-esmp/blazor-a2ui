@@ -91,8 +91,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Install the MAUI workload
-        run: dotnet workload install maui-windows
+      # Restore reads every target framework of the project, even when the build picks one, and SDK 10.0.4xx stops
+      # when the Android workload is missing, so it is installed although only the Windows app is built.
+      - name: Install the MAUI workloads
+        run: dotnet workload install maui-windows maui-android
 
       - name: Build
         run: dotnet build samples/MauiSample --configuration Release --framework net10.0-windows10.0.19041.0
