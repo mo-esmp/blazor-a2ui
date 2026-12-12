@@ -301,7 +301,8 @@ internal static class ExpressionParser
     private static JsonObject ParseFunctionCall(string name, Scanner scanner, int depth)
     {
         // A path may hold '/', '.' and '-', a function name may not: it is a UAX #31 identifier, or a reserved '@' name.
-        if (!name.StartsWith('@') && !Uax31.IsIdentifier(name))
+        // An empty name, as in '${()}', is left for evaluation to report, as before.
+        if (name.Length > 0 && !name.StartsWith('@') && !Uax31.IsIdentifier(name))
         {
             throw new A2UIExpressionException($"Invalid function name '{name}'");
         }
