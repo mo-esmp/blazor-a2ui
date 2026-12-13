@@ -172,13 +172,15 @@ public sealed class A2UIPromptBuilder
 
     /// <summary>
     /// Returns the schema document of a catalog as the prompt shows it: its own document, with the functions it
-    /// declares in code added and its <c>agentOnly</c> functions left out.
+    /// declares in code added, its <c>agentOnly</c> functions left out, and its instructions left out, since the prompt
+    /// writes them after the schema section.
     /// </summary>
     /// <exception cref="InvalidOperationException">The catalog has a component its document does not describe.</exception>
     /// <param name="catalog">The catalog.</param>
     private static JsonObject CatalogDocument(Catalog catalog)
     {
         JsonObject document = catalog.Document?.DeepClone().AsObject() ?? new JsonObject();
+        document.Remove("instructions");
         document["catalogId"] = catalog.CatalogId;
         document["protocolVersion"] = catalog.ProtocolVersion;
         JsonObject components = document["components"] as JsonObject ?? new JsonObject();

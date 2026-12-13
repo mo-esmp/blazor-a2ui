@@ -7,6 +7,12 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Agent
+
+- `A2UIPromptBuilder` writes a catalog's instructions once, after the schema section, instead of
+  also inside the catalog's schema. A prompt over the basic catalog is about 3,400 characters
+  shorter; the catalog and its document are unchanged.
+
 ## 1.1.0 (2026-12-13)
 
 A minor release: it adds lossless reading to the response parser and fixes bugs in the parser and

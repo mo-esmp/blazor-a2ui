@@ -294,6 +294,29 @@ public sealed partial class A2UIPromptBuilderTests
     }
 
     /// <summary>
+    /// Proves that a catalog's instructions are written once, after the schema section, and not again inside its
+    /// schema, while the catalog's own document keeps them.
+    /// </summary>
+    [Fact]
+    public void Build_CatalogDocumentWithInstructions_WritesThemOnce()
+    {
+        // Arrange
+        Catalog catalog = Catalog.FromJson(BasicCatalog.GetDocument());
+        string instructions = catalog.Instructions!.Trim(); // Set: the basic catalog's document has instructions.
+        A2UIPromptBuilder builder = new([catalog]);
+
+        // Act
+        string prompt = builder.Build();
+
+        // Assert
+        Section(prompt, "Catalog Schema")!.ContainsKey("instructions").ShouldBeFalse();
+        int first = prompt.IndexOf(instructions, StringComparison.Ordinal);
+        first.ShouldBeGreaterThan(prompt.IndexOf(A2UIPromptBuilder.SchemaBlockEnd, StringComparison.Ordinal));
+        prompt.IndexOf(instructions, first + 1, StringComparison.Ordinal).ShouldBe(-1);
+        catalog.Document!.ContainsKey("instructions").ShouldBeTrue();
+    }
+
+    /// <summary>
     /// Proves that an example is written as a block that the parser reads back into the same messages.
     /// </summary>
     [Fact]
