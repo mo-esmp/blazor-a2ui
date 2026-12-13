@@ -15,11 +15,10 @@ namespace BlazorA2UI.Tests.Functions;
 public sealed class BasicFunctionsTests
 {
     /// <summary>
-    /// Proves that the invariant culture is formatted with as it is, so no named culture is asked for, which an app
-    /// built with <c>InvariantGlobalization</c> does not have.
+    /// Proves that the invariant culture is replaced by en-US where en-US exists, so formatting is as it was.
     /// </summary>
     [Fact]
-    public void ResolveCulture_Invariant_KeepsInvariantCulture()
+    public void ResolveCulture_Invariant_IsEnUs()
     {
         // Arrange
         CultureInfo invariant = CultureInfo.InvariantCulture;
@@ -28,24 +27,44 @@ public sealed class BasicFunctionsTests
         CultureInfo resolved = BasicFunctions.ResolveCulture(invariant);
 
         // Assert
-        resolved.ShouldBeSameAs(invariant);
+        resolved.Name.ShouldBe("en-US");
     }
 
     /// <summary>
-    /// Proves that with no culture given and the invariant culture current, the invariant culture is formatted with.
+    /// Proves that where no named culture exists, as under <c>InvariantGlobalization</c>, the invariant culture is
+    /// kept rather than the lookup's exception thrown.
     /// </summary>
     [Fact]
-    public void ResolveCulture_NoCultureWhileInvariantIsCurrent_KeepsInvariantCulture()
+    public void ResolveCulture_InvariantWithoutNamedCultures_KeepsInvariantCulture()
+    {
+        // Arrange
+        static CultureInfo NoNamedCultures(string name) => throw new CultureNotFoundException(nameof(name), name, "Only the invariant culture is supported.");
+
+        // Act
+        CultureInfo resolved = BasicFunctions.ResolveCulture(CultureInfo.InvariantCulture, NoNamedCultures);
+
+        // Assert
+        resolved.ShouldBeSameAs(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Proves that with no culture given and the invariant culture current, en-US is looked up, and the invariant
+    /// culture kept when it cannot be.
+    /// </summary>
+    [Fact]
+    public void ResolveCulture_NoCultureWhileInvariantIsCurrent_FallsBackOnlyWhenEnUsIsMissing()
     {
         // Arrange
         CultureInfo previous = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        CultureInfo resolved;
+        CultureInfo found;
+        CultureInfo missing;
 
         // Act
         try
         {
-            resolved = BasicFunctions.ResolveCulture(null);
+            found = BasicFunctions.ResolveCulture(null);
+            missing = BasicFunctions.ResolveCulture(null, name => throw new CultureNotFoundException(nameof(name), name, "Only the invariant culture is supported."));
         }
         finally
         {
@@ -53,11 +72,28 @@ public sealed class BasicFunctionsTests
         }
 
         // Assert
-        resolved.ShouldBeSameAs(CultureInfo.InvariantCulture);
+        found.Name.ShouldBe("en-US");
+        missing.ShouldBeSameAs(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
-    /// Proves that the basic catalog's number and currency formatting run with the invariant culture.
+    /// Proves that a named culture is formatted with as it is.
+    /// </summary>
+    [Fact]
+    public void ResolveCulture_NamedCulture_IsKept()
+    {
+        // Arrange
+        CultureInfo german = CultureInfo.GetCultureInfo("de-DE");
+
+        // Act
+        CultureInfo resolved = BasicFunctions.ResolveCulture(german, name => throw new InvalidOperationException("No lookup expected."));
+
+        // Assert
+        resolved.ShouldBeSameAs(german);
+    }
+
+    /// <summary>
+    /// Proves that the basic catalog created for the invariant culture formats numbers and currencies as 1.0.0 did.
     /// </summary>
     [Fact]
     public void Create_InvariantCulture_FormatsNumbersAndCurrencies()

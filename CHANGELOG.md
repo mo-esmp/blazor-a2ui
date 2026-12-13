@@ -9,10 +9,10 @@ waits for a new major version, and is listed here as breaking.
 
 ### BlazorA2UI.Core
 
-- Formatting functions (`formatNumber`, `formatCurrency`, `formatDate`, `pluralize`) use the
-  invariant culture when it is the culture given or current, instead of asking for `en-US`. An app
-  built with `InvariantGlobalization` no longer throws `CultureNotFoundException` when it creates
-  the basic catalog.
+- Formatting functions (`formatNumber`, `formatCurrency`, `formatDate`, `pluralize`) still format
+  with `en-US` when the culture given or current is the invariant one, but keep the invariant
+  culture where `en-US` does not exist. An app built with `InvariantGlobalization` no longer throws
+  `CultureNotFoundException` when it creates the basic catalog; every other app formats as before.
 
 ### BlazorA2UI.Agent
 
