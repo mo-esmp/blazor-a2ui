@@ -380,11 +380,12 @@ Handle(stream.Complete());
     mentioned mid-sentence, in inline code or right after another block's close tag is text.
   - Inside a Markdown code fence (backticks or tildes, with any info string) everything is text,
     tags included, until the fence closes.
-  - A fence whose info string is `json` wraps a block when only whitespace joins its fence line to
-    the open tag and the close tag to a closing fence. The two fence lines, and the whitespace
-    joining them to the tags, belong to the block and are not part of the text: the answer below
-    reads as the text `"Intro\n\nBye"` with the block at offset 6. When no closing fence follows the
-    close tag, the `json` fence is an ordinary code fence and the block in it is text.
+  - A fence whose info string is `json`, followed by an open tag with only whitespace between,
+    wraps that block. Its fence line, and the whitespace joining it to the tag, belong to the block,
+    and so does a closing fence that follows the close tag with only whitespace between; neither is
+    part of the text. The answer below reads as the text `"Intro\n\nBye"` with the block at offset
+    6. Without a closing fence, the text after the close tag is ordinary text, and a block left open
+    when the answer ends is still a block with the error `The block was not closed.`
 
     ````text
     Intro

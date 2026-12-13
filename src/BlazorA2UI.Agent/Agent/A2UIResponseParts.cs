@@ -78,9 +78,10 @@ public sealed class A2UIResponseParserOptions
     /// anything inside another Markdown code fence, is text.
     /// </para>
     /// <para>
-    /// A <c>json</c> fence wraps a block when only whitespace joins it to the open tag and the close tag to a closing
-    /// fence. The two fence lines and that whitespace then belong to the block, not the text. When no closing fence
-    /// follows the close tag, the <c>json</c> fence is an ordinary code fence and the block in it is text.
+    /// A <c>json</c> fence followed, with only whitespace between, by an open tag wraps that block: its fence line and
+    /// that whitespace belong to the block, not the text. A closing fence that follows the close tag, with only
+    /// whitespace between, belongs to the block too, up to its line break. Without one, the text after the close tag is
+    /// ordinary text.
     /// </para>
     /// <para>
     /// A block still open when the answer ends is returned with the error <c>The block was not closed.</c>

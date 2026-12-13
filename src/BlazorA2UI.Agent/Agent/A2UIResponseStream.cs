@@ -193,30 +193,15 @@ public sealed class A2UIResponseStream
     private int _fenceLength;
 
     /// <summary>
-    /// The character of the <c>json</c> fence that wraps the open or held block, or <c>\0</c> when it has none.
+    /// The character of the <c>json</c> fence that wraps the open block, or the block that has just closed while its
+    /// closing fence may still follow; <c>\0</c> when there is none.
     /// </summary>
     private char _wrapperChar;
 
     /// <summary>
-    /// How many characters opened the <c>json</c> fence that wraps the open or held block.
+    /// How many characters opened the <c>json</c> fence in <see cref="_wrapperChar"/>.
     /// </summary>
     private int _wrapperLength;
-
-    /// <summary>
-    /// The text from the wrapping fence to the end of the open tag, kept while the fence may still turn out to be an
-    /// ordinary code fence; otherwise null.
-    /// </summary>
-    private string? _wrapperPrefix;
-
-    /// <summary>
-    /// The wrapped block as written, kept as long as <see cref="_wrapperPrefix"/>; otherwise null.
-    /// </summary>
-    private StringBuilder? _raw;
-
-    /// <summary>
-    /// A wrapped block that has closed, held until it is known whether a closing fence follows it.
-    /// </summary>
-    private A2UIBlockPart? _heldBlock;
 
     /// <summary>
     /// Creates a reader for one answer.
@@ -477,7 +462,7 @@ public sealed class A2UIResponseStream
                 pending = string.Concat(_buffer.AsSpan(end, _length - end), rest.Span).AsMemory();
                 if (_lossless)
                 {
-                    CloseLosslessBlock(end, parts);
+                    EmitBlock(TakeBlock(null), parts);
                 }
 
                 EndBlock();
@@ -529,9 +514,8 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Ends a lossless answer: returns the held text, a held block, and a block that never closed with the error
-    /// <c>The block was not closed.</c> A <c>json</c> fence whose block or closing fence never came is an ordinary code
-    /// fence, so what it holds is read again as text.
+    /// Ends a lossless answer: returns the held text, and a block that never closed with the error
+    /// <c>The block was not closed.</c>
     /// </summary>
     /// <param name="parts">Receives the parts.</param>
     private void CompleteLossless(List<A2UIResponsePart> parts)
@@ -540,26 +524,12 @@ public sealed class A2UIResponseStream
         {
             if (_inBlock)
             {
-                if (_wrapperPrefix is not null && _raw is not null)
-                {
-                    int messages = 0;
-                    foreach (A2UIResponsePart part in _blockParts)
-                    {
-                        messages += part is A2UIMessagePart ? 1 : 0;
-                    }
-
-                    _blockParts.Clear();
-                    EndBlock();
-                    _text.Append(Unwrap(messages, parts));
-                    continue;
-                }
-
                 EmitBlock(TakeBlock("The block was not closed."), parts);
                 ClearWrapper();
                 return;
             }
 
-            if (_heldBlock is null && _text.Length == 0)
+            if (_wrapperChar == '\0' && _text.Length == 0)
             {
                 return;
             }
@@ -574,8 +544,8 @@ public sealed class A2UIResponseStream
 
     /// <summary>
     /// Reads the text held in <see cref="_text"/> in lossless mode, returning all of it that cannot start a block and
-    /// holding back the rest: a line start that may still become an open tag or a Markdown fence line, and a held
-    /// block's possible closing fence.
+    /// holding back the rest: a line start that may still become an open tag or a Markdown fence line, and the
+    /// whitespace after a wrapped block that may still lead to its closing fence.
     /// </summary>
     /// <returns>The text after an open tag when a block starts, otherwise nothing.</returns>
     /// <param name="parts">Receives the text and blocks.</param>
@@ -584,8 +554,10 @@ public sealed class A2UIResponseStream
     {
         string text = _text.ToString();
         _text.Clear();
-        if (_heldBlock is { } held)
+        if (_wrapperChar != '\0')
         {
+            // A wrapped block has closed. Its closing fence, and the whitespace before it, belong to the block and its
+            // line break is text; without a closing fence, what follows is ordinary text.
             int fenceEnd = ClosingFenceEnd(text, final);
             if (fenceEnd == -1)
             {
@@ -593,23 +565,10 @@ public sealed class A2UIResponseStream
                 return ReadOnlyMemory<char>.Empty;
             }
 
-            _heldBlock = null;
+            ClearWrapper();
             if (fenceEnd >= 0)
             {
-                // The closing fence, and the whitespace before it, belong to the block; its line break is text.
-                EmitBlock(held, parts);
-                ClearWrapper();
                 text = text[fenceEnd..];
-            }
-            else if (_wrapperPrefix is not null && _raw is not null)
-            {
-                text = Unwrap(held.Messages.Count, parts) + text;
-            }
-            else
-            {
-                // The block outgrew the copy that could undo its fence, so it stays a block.
-                EmitBlock(held, parts);
-                ClearWrapper();
             }
         }
 
@@ -767,8 +726,6 @@ public sealed class A2UIResponseStream
             {
                 _wrapperChar = c;
                 _wrapperLength = count;
-                _wrapperPrefix = text[start..close];
-                _raw = new StringBuilder();
                 next = close;
                 return LineStep.Block;
             }
@@ -803,7 +760,7 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Returns where the fence that closes the held block's <c>json</c> fence ends, after the whitespace that follows
+    /// Returns where the fence that closes a closed block's <c>json</c> fence ends, after the whitespace that follows
     /// the close tag: past its fence characters and the spaces and tabs after them, before its line break.
     /// </summary>
     /// <returns>
@@ -848,51 +805,6 @@ public sealed class A2UIResponseStream
         }
 
         return text[end] is '\n' or '\r' ? end : -2;
-    }
-
-    /// <summary>
-    /// Undoes a <c>json</c> fence that turned out not to wrap a block: returns its fence line as text, opens it as an
-    /// ordinary code fence, and forgets the block and its messages.
-    /// </summary>
-    /// <returns>The rest of the wrapper and the block as written, to be read again as text inside the fence.</returns>
-    /// <param name="messages">How many of the block's messages were counted toward the answer's limit.</param>
-    /// <param name="parts">Receives the fence line.</param>
-    private string Unwrap(int messages, List<A2UIResponsePart> parts)
-    {
-        // Callers check that the wrapper can still be undone; the fallbacks only keep the compiler content.
-        string prefix = _wrapperPrefix ?? string.Empty;
-        string raw = _raw?.ToString() ?? string.Empty;
-        int lineEnd = prefix.IndexOf('\n') + 1;
-        EmitLosslessText(prefix.AsSpan(0, lineEnd), parts);
-        _messages -= messages;
-        _fenceChar = _wrapperChar;
-        _fenceLength = _wrapperLength;
-        _column = 0;
-        ClearWrapper();
-        return string.Concat(prefix.AsSpan(lineEnd), raw);
-    }
-
-    /// <summary>
-    /// Returns a closed block in lossless mode, or holds it while a closing fence for its <c>json</c> fence may follow.
-    /// </summary>
-    /// <param name="end">Where the text after the close tag starts in <see cref="_buffer"/>.</param>
-    /// <param name="parts">Receives the block.</param>
-    private void CloseLosslessBlock(int end, List<A2UIResponsePart> parts)
-    {
-        // The copy took the text after the close tag too, which is the end of the buffer.
-        if (_raw is not null)
-        {
-            _raw.Length -= _length - end;
-        }
-
-        A2UIBlockPart block = TakeBlock(null);
-        if (_wrapperChar == '\0')
-        {
-            EmitBlock(block, parts);
-            return;
-        }
-
-        _heldBlock = block;
     }
 
     /// <summary>
@@ -947,14 +859,12 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Forgets the <c>json</c> fence of the open or held block.
+    /// Forgets the <c>json</c> fence of the open block, or of the block that has just closed.
     /// </summary>
     private void ClearWrapper()
     {
         _wrapperChar = '\0';
         _wrapperLength = 0;
-        _wrapperPrefix = null;
-        _raw = null;
     }
 
     /// <summary>
@@ -1153,21 +1063,6 @@ public sealed class A2UIResponseStream
     /// <param name="text">The text.</param>
     private void AppendToBlock(ReadOnlySpan<char> text)
     {
-        if (_raw is not null)
-        {
-            // The copy grows past the block limit only once the block was rejected, since until then a block is fed no
-            // further than its limit. Its fence is then kept as a wrapper rather than the copy grown without end.
-            if (_raw.Length + text.Length > _options.MaxBlockLength)
-            {
-                _raw = null;
-                _wrapperPrefix = null;
-            }
-            else
-            {
-                _raw.Append(text);
-            }
-        }
-
         _blockLength += text.Length;
         if (_length + text.Length > _buffer.Length)
         {

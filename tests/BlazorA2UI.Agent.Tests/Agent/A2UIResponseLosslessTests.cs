@@ -133,25 +133,49 @@ public sealed class A2UIResponseLosslessTests
     }
 
     /// <summary>
-    /// Proves that a <c>json</c> fence with no closing fence after the block is an ordinary code fence, so its tags are
-    /// text.
+    /// Proves that a <c>json</c> fence followed by an open tag wraps the block for good: without a closing fence after
+    /// the block, the opening fence line is still dropped and what follows the close tag is ordinary text.
     /// </summary>
     /// <param name="answer">The answer.</param>
+    /// <param name="text">The text it should read as.</param>
+    /// <param name="blocks">The blocks it should read as.</param>
     [Theory]
-    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\nBye")]
-    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\n")]
-    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\n~~~\nBye")]
-    [InlineData($"```json\n<a2ui-json>[{Create}")]
-    public void Lossless_JsonFenceNotClosedAfterTheBlock_IsACodeFence(string answer)
+    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\nBye", "\nBye", "0@0:1:ok")]
+    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\n", "\n", "0@0:1:ok")]
+    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\n~~~\nBye", "\n~~~\nBye", "0@0:1:ok")]
+    [InlineData($"```json\n<a2ui-json>[{Create}]</a2ui-json>\nBye\n<a2ui-json>[{Update}]</a2ui-json>", "\nBye\n", "0@0:1:ok", "1@5:1:ok")]
+    public void Lossless_JsonFenceWithoutClosingFence_StillWrapsTheBlock(string answer, string text, params string[] blocks)
     {
         // Arrange
-        string text = answer;
+        string[] expected = blocks;
 
         // Act
         List<Reading> readings = ReadEverySplit(answer);
 
         // Assert
-        ShouldAllRead(readings, text);
+        ShouldAllRead(readings, text, expected);
+    }
+
+    /// <summary>
+    /// Proves that a block left open inside a <c>json</c> fence when the answer ends is a block part with the not-closed
+    /// error, and that the fence line is not text.
+    /// </summary>
+    /// <param name="answer">The answer.</param>
+    /// <param name="text">The text it should read as.</param>
+    /// <param name="block">The block it should read as.</param>
+    [Theory]
+    [InlineData($"```json\n<a2ui-json>[{Create}", "", "0@0:1:The block was not closed.")]
+    [InlineData($"Intro\n```json\n\n<a2ui-json>[{Create},{{\"deleteSurface\":", "Intro\n", "0@6:1:The block was not closed.")]
+    public void Lossless_UnclosedBlockInAJsonFence_IsAnErrorPart(string answer, string text, string block)
+    {
+        // Arrange
+        string[] expected = [block];
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, text, expected);
     }
 
     /// <summary>
