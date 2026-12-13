@@ -121,6 +121,35 @@ public sealed class A2UIAgentEndpointTests
     }
 
     /// <summary>
+    /// Proves that in lossless mode a block's messages are sent once it closes, and a block with an error is not sent
+    /// but returned as an error.
+    /// </summary>
+    [Fact]
+    public async Task SendModelResponseAsync_Lossless_SendsGoodBlocksAndReturnsFailedOnes()
+    {
+        // Arrange
+        string create = A2UIMessages.CreateSurface("main", new Text { Content = "Hello" }).ToJsonString();
+        string update = A2UIMessages.UpdateDataModel("main", "/x", 1).ToJsonString();
+        string[] chunks = ["Here:\n<a2ui-", $"json>[{create}]</a2ui-json>\n", $"<a2ui-json>[{update}, 42]</a2ui-json>", "\nDone."];
+        A2UIResponseParserOptions options = new() { Lossless = true };
+        IReadOnlyList<A2UIErrorPart> errors = [];
+        await using TestAgentHost host = await TestAgentHost.StartAsync(async (turn, ct) =>
+        {
+            errors = await turn.SendModelResponseAsync(ToAsync(chunks), options, ct);
+        });
+
+        // Act
+        using HttpResponseMessage response = await host.SendAsync(TestAgentHost.Request("""{"text":"Hi"}""", eventStream: true));
+        List<(string Event, JsonObject Data)> events = await TestAgentHost.ReadEventsAsync(response);
+
+        // Assert
+        List<JsonObject> messages = [.. events.Where(e => e.Event == "a2ui").Select(e => e.Data)];
+        messages.Count.ShouldBe(1);
+        messages[0].ContainsKey("createSurface").ShouldBeTrue();
+        errors.Single().Error.ShouldBe("Each item of an A2UI JSON block must be a message object.");
+    }
+
+    /// <summary>
     /// Proves that a message the renderer would reject is refused with an exception and not sent.
     /// </summary>
     [Fact]

@@ -362,12 +362,81 @@ Handle(stream.Complete());
   passed back to the model.
 - **Bounded.** A block may hold at most `MaxBlockLength` characters (1,000,000 by default) and an
   answer at most `MaxMessages` messages (1,000), and JSON may nest no deeper than the renderer
-  accepts.
+  accepts. A block past its limit is skipped, its strings included, up to its own close tag.
 - **Still validate.** The parsers check each message's envelope, not its content. Pass each
   message through `A2UIMessageValidator` before sending it if you want to catch the model's
   mistakes on the agent side; the renderer checks everything again either way.
 - **Tool calls.** For a model that returns UI as a tool call's JSON arguments, use
   `A2UIResponseParser.ParseJson`.
+- **Lossless reading.** Set `Lossless = true` on `A2UIResponseParserOptions` to keep the answer's
+  text exactly as written, every whitespace character included, and to place each block in it.
+  Only `A2UITextPart` and `A2UIBlockPart` are returned, until the answer passes `MaxAnswerLength`
+  characters (4,000,000 by default): the stream then ends the answer there, as `Complete()` would,
+  returns one `A2UIErrorPart` saying the rest was not read, and ignores later chunks. A block comes back whole, once its close
+  tag arrives, as an `A2UIBlockPart` with its `Index` (from 0), its `Offset` (how many UTF-16 code
+  units of text came before it, so it can be drawn between two pieces of Markdown), its `Messages`
+  and an `Error` that is null unless part of the block failed; then `Messages` holds only what was
+  read before the failure, and the block should be dropped. A block still open when the answer ends
+  has the error `The block was not closed.` The text is the answer with the blocks taken out:
+  - A block opens only at an open tag that begins a line, after at most three spaces, so a tag
+    mentioned mid-sentence, in inline code or right after another block's close tag is text. A
+    code span may run across lines, as in CommonMark, until a blank line ends its paragraph; a tag
+    inside it is text too. A line feed, a carriage return and the two together each end a line.
+  - Inside a Markdown code fence (backticks or tildes, with any info string) everything is text,
+    tags included, until the fence closes. A fence may open a list item (`- ```html`); its closing
+    fence is indented like the item's content, and a line indented less ends the item and the
+    fence.
+  - A fence whose info string is `json`, followed by an open tag with only whitespace between,
+    wraps that block. Its fence line, and the whitespace joining it to the tag, belong to the block,
+    and so does a closing fence that follows the close tag with only whitespace between; neither is
+    part of the text. The answer below reads as the text `"Intro\n\nBye"` with the block at offset
+    6. Without a closing fence, the text after the close tag is ordinary text, and a block left open
+    when the answer ends is still a block with the error `The block was not closed.`
+
+    ````text
+    Intro
+    ```json
+    <a2ui-json>[…]</a2ui-json>
+    ```
+    Bye
+    ````
+
+  - Each block also carries `Wrapped`, whether a `json` fence wrapped it, and `Source`, the exact
+    characters taken out of the text for it: its tags and JSON and, for a wrapped block, its fence
+    lines and the whitespace joining them to the tags (a closing fence's line break stays text). In
+    the answer above, `Source` is ``"```json\n<a2ui-json>[…]</a2ui-json>\n```"``. Inserting each
+    block's `Source` into the text at its `Offset`, in order and counting the sources already
+    inserted, gives back the answer exactly as written. So a consumer that drops a block may put its
+    `Source` back where it stood instead of losing it: when a `json` fence in a coding answer holds
+    an A2UI sample meant to be read as code, not drawn, the code stays visible.
+  - So that the stream never holds text back for long, a fence line is read from its first 256
+    characters (a longer one never wraps a block), fewer than 256 whitespace characters may join a
+    `json` fence line to its open tag, and a closing fence counts only when its line ends fewer than
+    256 characters after the close tag.
+
+  ```csharp
+  A2UIResponseStream stream = new(new A2UIResponseParserOptions { Lossless = true });
+  StringBuilder text = new();
+  await foreach (string chunk in model.StreamAsync(systemPrompt, question))
+  {
+      Handle(stream.Append(chunk));
+  }
+
+  Handle(stream.Complete());
+
+  void Handle(IReadOnlyList<A2UIResponsePart> parts)
+  {
+      foreach (A2UIResponsePart part in parts)
+      {
+          switch (part)
+          {
+              case A2UITextPart piece: text.Append(piece.Text); break;
+              case A2UIBlockPart { Error: null } block: Place(block.Offset, block.Messages); break;
+              case A2UIBlockPart failed: Log(failed.Error); break; // drop the block
+          }
+      }
+  }
+  ```
 - **Agent-only functions** are left out of the prompt's catalogs, since UI the model writes may never
   call them.
 

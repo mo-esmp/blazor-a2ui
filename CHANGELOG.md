@@ -7,6 +7,35 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Core
+
+- Formatting functions (`formatNumber`, `formatCurrency`, `formatDate`, `pluralize`) still format
+  with `en-US` when the culture given or current is the invariant one, but keep the invariant
+  culture where `en-US` does not exist. An app built with `InvariantGlobalization` no longer throws
+  `CultureNotFoundException` when it creates the basic catalog; every other app formats as before.
+
+### BlazorA2UI.Agent
+
+- **Lossless reading.** `A2UIResponseParserOptions.Lossless` makes `A2UIResponseStream` and
+  `A2UIResponseParser.Parse` keep the answer's text exactly as written and return each block whole,
+  once it closes, as an `A2UIBlockPart` with its index, its UTF-16 offset into the text, its
+  messages, an error if part of it failed, whether a `json` fence wrapped it, and its source: the
+  exact characters taken out of the text for it, so putting every source back at its offset gives
+  the answer as written. A block opens only at a tag that begins a line, outside Markdown code
+  fences and code spans, including a fence that opens a list item and a code span across lines; a
+  `json` fence around a block belongs to the block. A line feed, a carriage return or both end a
+  line. Text the stream holds back while it decides is bounded, and `MaxAnswerLength` (4,000,000
+  characters by default) bounds the answer it reads. Off by default.
+- A block skipped for being too long, or for an error inside its JSON, is now followed through
+  its strings to its own close tag, so a close tag inside a string no longer leaves the rest of its
+  JSON in the text. A block that starts with a backtick but no Markdown fence line is an error that
+  ends at its own close tag instead of swallowing the text after it.
+
+### BlazorA2UI.Agent.AspNetCore
+
+- `A2UIAgentTurn.SendModelResponseAsync` sends a lossless block's messages once the block closes,
+  and returns a failed block's error without sending any of it.
+
 ## 1.0.0 (2026-12-12)
 
 The first stable release. It follows A2UI v1.0 and its basic catalog as the specification stands

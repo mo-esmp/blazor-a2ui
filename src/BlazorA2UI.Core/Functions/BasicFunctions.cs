@@ -42,10 +42,32 @@ public static partial class BasicFunctions
     /// <summary>
     /// Returns the culture to format with: the given one, else the current culture, with the invariant culture replaced by en-US.
     /// </summary>
-    private static CultureInfo ResolveCulture(CultureInfo? culture)
+    internal static CultureInfo ResolveCulture(CultureInfo? culture) => ResolveCulture(culture, CultureInfo.GetCultureInfo);
+
+    /// <summary>
+    /// Returns the culture to format with, looking up en-US through <paramref name="lookup"/>.
+    /// </summary>
+    /// <remarks>
+    /// An app built with <c>InvariantGlobalization</c> has no named cultures and throws
+    /// <see cref="CultureNotFoundException"/> for en-US; it keeps the invariant culture instead, so creating the basic
+    /// catalog never throws, and every other app formats as before.
+    /// </remarks>
+    internal static CultureInfo ResolveCulture(CultureInfo? culture, Func<string, CultureInfo> lookup)
     {
         culture ??= CultureInfo.CurrentCulture;
-        return string.IsNullOrEmpty(culture.Name) ? CultureInfo.GetCultureInfo("en-US") : culture;
+        if (!string.IsNullOrEmpty(culture.Name))
+        {
+            return culture;
+        }
+
+        try
+        {
+            return lookup("en-US");
+        }
+        catch (CultureNotFoundException)
+        {
+            return CultureInfo.InvariantCulture;
+        }
     }
 
     /// <summary>
