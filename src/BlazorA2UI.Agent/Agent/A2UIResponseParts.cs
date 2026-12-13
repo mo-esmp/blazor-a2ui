@@ -77,11 +77,20 @@ public sealed class A2UIResponseParserOptions
     /// stream never reads more than this of one block's JSON. The default is one million.
     /// </summary>
     /// <remarks>
-    /// In lossless mode the stream also keeps each block's <see cref="A2UIBlockPart.Source"/> until it returns the
-    /// block, and a block past this limit is still followed to its close tag, so the memory one block takes is its
-    /// length. Bound the answer itself, as a model's output limit does.
+    /// A block past this limit is still followed, its strings included, to its own close tag. In lossless mode the
+    /// stream keeps each block's <see cref="A2UIBlockPart.Source"/> until it returns the block, so the memory a block
+    /// takes is bounded by <see cref="MaxAnswerLength"/>.
     /// </remarks>
     public int MaxBlockLength { get; init; } = 1_000_000;
+
+    /// <summary>
+    /// Gets the longest answer read in lossless mode, in characters. The stream reads the answer up to this length,
+    /// ends it there as <see cref="A2UIResponseStream.Complete"/> would, so a block still open is returned with the
+    /// error <c>The block was not closed.</c>, and then returns an <see cref="A2UIErrorPart"/> saying the rest was not
+    /// read; it ignores every chunk after that. Within the limit, the text and sources give back the answer exactly. The
+    /// default is four million. With <see cref="Lossless"/> off it is ignored.
+    /// </summary>
+    public int MaxAnswerLength { get; init; } = 4_000_000;
 
     /// <summary>
     /// Gets the most messages one answer may hold. The default is 1,000.
@@ -91,7 +100,8 @@ public sealed class A2UIResponseParserOptions
     /// <summary>
     /// Gets whether the answer is read losslessly: its text is returned exactly as written, every whitespace character
     /// included, and each block as one <see cref="A2UIBlockPart"/> once it closes, with its offset into that text.
-    /// Only <see cref="A2UITextPart"/> and <see cref="A2UIBlockPart"/> are returned. The default is false, which reads
+    /// Only <see cref="A2UITextPart"/> and <see cref="A2UIBlockPart"/> are returned, and one last
+    /// <see cref="A2UIErrorPart"/> when the answer is longer than <see cref="MaxAnswerLength"/>. The default is false, which reads
     /// the answer forgivingly into <see cref="A2UITextPart"/>, <see cref="A2UIMessagePart"/> and
     /// <see cref="A2UIErrorPart"/>. <see cref="A2UIResponseParser.ParseJson"/> ignores it.
     /// </summary>
@@ -99,7 +109,9 @@ public sealed class A2UIResponseParserOptions
     /// <para>
     /// A block opens only at an open tag that begins a line, after at most three spaces, or that follows a Markdown
     /// fence line whose info string is <c>json</c> with only whitespace between them. An open tag anywhere else, and
-    /// anything inside another Markdown code fence, is text.
+    /// anything inside another Markdown code fence or inside a code span, is text. A code span may run across lines
+    /// until a blank line ends its paragraph, and a code fence may open a list item, as in CommonMark. A line feed, a
+    /// carriage return and the two together each end a line.
     /// </para>
     /// <para>
     /// A <c>json</c> fence followed, with only whitespace between, by an open tag wraps that block: its fence line and

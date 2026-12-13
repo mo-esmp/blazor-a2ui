@@ -174,7 +174,9 @@ public sealed class A2UIAgentTurn
     /// </summary>
     /// <remarks>
     /// Only UI messages are sent. A message the parser cannot read, one that is not a UI message, and one the renderer
-    /// would reject are not sent; they are returned as errors, written so they can be passed back to the model.
+    /// would reject are not sent; they are returned as errors, written so they can be passed back to the model. With
+    /// <see cref="A2UIResponseParserOptions.Lossless"/> on, each block's messages are sent once the block closes, and a
+    /// block with an error is not sent at all; its error is returned.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="chunks"/> is null.</exception>
     /// <returns>The problems found in the answer, in order; empty when everything was sent.</returns>
@@ -241,17 +243,42 @@ public sealed class A2UIAgentTurn
                 case A2UIErrorPart error:
                     errors.Add(error);
                     break;
-                case A2UIMessagePart { Message: JsonObject message } when !IsUiMessage(message):
-                    errors.Add(new A2UIErrorPart("Only createSurface, updateComponents, updateDataModel and deleteSurface messages can be sent; the message was not sent."));
-                    break;
                 case A2UIMessagePart { Message: JsonObject message }:
-                    if (await _conversation.SendAsync(message, _writer, cancellationToken).ConfigureAwait(false) is { } problem)
+                    await SendMessageAsync(message, errors, cancellationToken).ConfigureAwait(false);
+                    break;
+                case A2UIBlockPart { Error: string error }:
+                    // Later messages may depend on the one that failed, so none of the block is sent.
+                    errors.Add(new A2UIErrorPart(error));
+                    break;
+                case A2UIBlockPart block:
+                    foreach (JsonObject message in block.Messages)
                     {
-                        errors.Add(new A2UIErrorPart($"The renderer would reject an A2UI message, so it was not sent: {problem.Code}: {problem.Message}"));
+                        await SendMessageAsync(message, errors, cancellationToken).ConfigureAwait(false);
                     }
 
                     break;
             }
+        }
+    }
+
+    /// <summary>
+    /// Sends one message from the model when it is a UI message the renderer would accept, and otherwise records why
+    /// it was not sent.
+    /// </summary>
+    /// <param name="message">The message.</param>
+    /// <param name="errors">Receives the problem when the message is not sent.</param>
+    /// <param name="cancellationToken">Cancels the send.</param>
+    private async Task SendMessageAsync(JsonObject message, List<A2UIErrorPart> errors, CancellationToken cancellationToken)
+    {
+        if (!IsUiMessage(message))
+        {
+            errors.Add(new A2UIErrorPart("Only createSurface, updateComponents, updateDataModel and deleteSurface messages can be sent; the message was not sent."));
+            return;
+        }
+
+        if (await _conversation.SendAsync(message, _writer, cancellationToken).ConfigureAwait(false) is { } problem)
+        {
+            errors.Add(new A2UIErrorPart($"The renderer would reject an A2UI message, so it was not sent: {problem.Code}: {problem.Message}"));
         }
     }
 }

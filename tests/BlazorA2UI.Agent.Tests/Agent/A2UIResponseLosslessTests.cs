@@ -270,6 +270,227 @@ public sealed class A2UIResponseLosslessTests
     }
 
     /// <summary>
+    /// Proves that a close tag inside a string of an oversized block does not end the block, so none of its JSON
+    /// reaches the text, in lossless mode and in forgiving mode.
+    /// </summary>
+    [Fact]
+    public void Lossless_OversizedBlockWithCloseTagInAString_SkipsToItsOwnCloseTag()
+    {
+        // Arrange
+        string answer = """<a2ui-json>[{"createSurface":{"surfaceId":"abcdef</a2ui-json>more"}}]</a2ui-json>""";
+        A2UIResponseParserOptions options = new() { Lossless = true, MaxBlockLength = 32 };
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer, options);
+        IReadOnlyList<A2UIResponsePart> forgiving = A2UIResponseParser.Parse(answer, new A2UIResponseParserOptions { MaxBlockLength = 32 });
+
+        // Assert
+        ShouldAllRead(readings, string.Empty, "0@0:0:The A2UI JSON block is longer than 32 characters.");
+        readings.ShouldAllBe(r => r.Sources.Single() == answer);
+        forgiving.ShouldBe([new A2UIErrorPart("The A2UI JSON block is longer than 32 characters.")]);
+    }
+
+    /// <summary>
+    /// Proves that a block that never closes keeps no more of the answer than the answer limit: the answer is read up
+    /// to the limit, the block is returned with the not-closed error and its source up to there, one error says the
+    /// rest was not read, and later chunks return nothing.
+    /// </summary>
+    /// <param name="oneAtATime">Whether the answer is fed one character at a time rather than in one chunk.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Lossless_AnswerPastTheLimit_StopsAtTheLimit(bool oneAtATime)
+    {
+        // Arrange
+        string answer = "Hi\n<a2ui-json>" + new string('x', 8_192);
+        A2UIResponseParserOptions options = new() { Lossless = true, MaxBlockLength = 32, MaxAnswerLength = 1_000 };
+        A2UIResponseStream stream = new(options);
+        List<A2UIResponsePart> parts = [];
+
+        // Act
+        foreach (string chunk in oneAtATime ? answer.Select(c => c.ToString()) : [answer])
+        {
+            parts.AddRange(stream.Append(chunk));
+        }
+
+        IReadOnlyList<A2UIResponsePart> later = stream.Append("more");
+        IReadOnlyList<A2UIResponsePart> completed = stream.Complete();
+
+        // Assert
+        string.Concat(parts.OfType<A2UITextPart>().Select(p => p.Text)).ShouldBe("Hi\n");
+        A2UIBlockPart block = parts.OfType<A2UIBlockPart>().Single();
+        block.Offset.ShouldBe(3);
+        block.Error.ShouldBe("The block was not closed.");
+        block.Source.ShouldBe(answer[3..1_000]);
+        parts[^2].ShouldBeSameAs(block);
+        parts[^1].ShouldBe(new A2UIErrorPart("The answer is longer than 1000 characters; the rest of it was not read."));
+        later.ShouldBeEmpty();
+        completed.ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Proves that text past the answer limit is not returned, and the text within it is returned exactly.
+    /// </summary>
+    [Fact]
+    public void Lossless_TextPastTheLimit_IsCutAtTheLimit()
+    {
+        // Arrange
+        string answer = new('a', 50);
+        A2UIResponseParserOptions options = new() { Lossless = true, MaxAnswerLength = 20 };
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.Parse(answer, options);
+
+        // Assert
+        parts.ShouldBe([new A2UITextPart(new string('a', 20)), new A2UIErrorPart("The answer is longer than 20 characters; the rest of it was not read.")]);
+    }
+
+    /// <summary>
+    /// Proves that an open tag inside a code span that runs across lines is text, and that a blank line or an escaped
+    /// backtick leaves no code span open.
+    /// </summary>
+    /// <param name="before">The text before the line with the tag.</param>
+    /// <param name="after">The text after the tag's line.</param>
+    /// <param name="inSpan">Whether the tag is inside a code span.</param>
+    [Theory]
+    [InlineData("See `example\n", "\nend`.", true)]
+    [InlineData("See ``a ` example\n", "\nend``.", true)]
+    [InlineData("See `example\r\n", "\r\nend`.", true)]
+    [InlineData("A stray ` here.\n\n", "\nBye", false)]
+    [InlineData("A stray ` here.\r\n  \r\n", "\nBye", false)]
+    [InlineData("An escaped \\` here.\n", "\nBye", false)]
+    [InlineData("Closed `code` here.\n", "\nBye", false)]
+    public void Lossless_TagInAMultilineCodeSpan_StaysText(string before, string after, bool inSpan)
+    {
+        // Arrange
+        string block = $"<a2ui-json>[{Create}]</a2ui-json>";
+        string answer = before + block + after;
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        if (inSpan)
+        {
+            ShouldAllRead(readings, answer);
+        }
+        else
+        {
+            ShouldAllRead(readings, before + after, $"0@{before.Length}:1:ok");
+        }
+    }
+
+    /// <summary>
+    /// Proves that a code fence that opens a list item is a code fence, closed by its indented closing fence, so only
+    /// the block after the list is read.
+    /// </summary>
+    /// <param name="marker">The list item's marker.</param>
+    [Theory]
+    [InlineData("- ")]
+    [InlineData("* ")]
+    [InlineData("1. ")]
+    [InlineData("10)  ")]
+    public void Lossless_CodeFenceInAListItem_IsACodeFence(string marker)
+    {
+        // Arrange
+        string indent = new(' ', marker.Length);
+        string code = $"{marker}```html\n{indent}<a2ui-json>[{Create}]</a2ui-json>\n{indent}```\n\n";
+        string answer = $"{code}<a2ui-json>[{Update}]</a2ui-json>";
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, code, $"0@{code.Length}:1:ok");
+    }
+
+    /// <summary>
+    /// Proves that a line indented less than the list item that holds a code fence ends the fence, so a block on it is
+    /// read, and that a list item that does not start with a fence changes nothing.
+    /// </summary>
+    [Fact]
+    public void Lossless_LineOutsideTheListItem_EndsItsCodeFence()
+    {
+        // Arrange
+        string before = $"- item\n- ```\n  code\n";
+        string answer = $"{before}<a2ui-json>[{Create}]</a2ui-json>\nBye";
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, before + "\nBye", $"0@{before.Length}:1:ok");
+    }
+
+    /// <summary>
+    /// Proves that a block that starts with a backtick but no fence line fails at its own close tag, keeping the text
+    /// and the block after it, in lossless mode and in forgiving mode.
+    /// </summary>
+    [Fact]
+    public void Lossless_BlockStartingWithABacktick_FailsAtItsOwnCloseTag()
+    {
+        // Arrange
+        string answer = $"<a2ui-json>`bad</a2ui-json>\nAfter\n<a2ui-json>[{Create}]</a2ui-json>";
+        const string Error = "An A2UI JSON block must hold a JSON array of messages.";
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+        IReadOnlyList<A2UIResponsePart> forgiving = A2UIResponseParser.Parse(answer);
+
+        // Assert
+        ShouldAllRead(readings, "\nAfter\n", $"0@0:0:{Error}", "1@7:1:ok");
+        forgiving.Count.ShouldBe(3);
+        forgiving[0].ShouldBe(new A2UIErrorPart(Error));
+        forgiving[1].ShouldBe(new A2UITextPart("After"));
+        forgiving[2].ShouldBeOfType<A2UIMessagePart>();
+    }
+
+    /// <summary>
+    /// Proves that a fence line inside a block, before its JSON, is skipped, and that a close tag on that line ends the
+    /// empty block.
+    /// </summary>
+    /// <param name="answer">The answer.</param>
+    /// <param name="text">The text it should read as.</param>
+    /// <param name="blocks">The blocks it should read as.</param>
+    [Theory]
+    [InlineData($"<a2ui-json>```json\r[{Create}]\n```</a2ui-json>\nBye", "\nBye", "0@0:1:ok")]
+    [InlineData("<a2ui-json>```json</a2ui-json>\nBye", "\nBye", "0@0:0:An A2UI JSON block is empty. Put a JSON array of messages in it.")]
+    public void Lossless_FenceLineInsideABlock_IsSkipped(string answer, string text, params string[] blocks)
+    {
+        // Arrange
+        string[] expected = blocks;
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, text, expected);
+    }
+
+    /// <summary>
+    /// Proves that a lone carriage return ends a line as a line feed does, for blocks and for code fences.
+    /// </summary>
+    /// <param name="answer">The answer.</param>
+    /// <param name="text">The text it should read as.</param>
+    /// <param name="blocks">The blocks it should read as.</param>
+    [Theory]
+    [InlineData("Intro\r<a2ui-json>[]</a2ui-json>\rBye", "Intro\r\rBye", "0@6:0:ok")]
+    [InlineData($"Intro\r```\r<a2ui-json>[{Create}]</a2ui-json>\r```\rBye", $"Intro\r```\r<a2ui-json>[{Create}]</a2ui-json>\r```\rBye")]
+    [InlineData($"Intro\r```json\r<a2ui-json>[{Create}]</a2ui-json>\r```\rBye", "Intro\r\rBye", "0@6:1:ok:wrapped")]
+    [InlineData($"Intro\n\r<a2ui-json>[{Create}]</a2ui-json>", "Intro\n\r", "0@7:1:ok")]
+    public void Lossless_LoneCarriageReturn_EndsALine(string answer, string text, params string[] blocks)
+    {
+        // Arrange
+        string[] expected = blocks;
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, text, expected);
+    }
+
+    /// <summary>
     /// Proves that a block's source is exactly what was taken out of the text: the tags and JSON of a bare block, and
     /// the fence lines and joining whitespace of a wrapped one, but not a closing fence's line break.
     /// </summary>

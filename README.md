@@ -362,7 +362,7 @@ Handle(stream.Complete());
   passed back to the model.
 - **Bounded.** A block may hold at most `MaxBlockLength` characters (1,000,000 by default) and an
   answer at most `MaxMessages` messages (1,000), and JSON may nest no deeper than the renderer
-  accepts.
+  accepts. A block past its limit is skipped, its strings included, up to its own close tag.
 - **Still validate.** The parsers check each message's envelope, not its content. Pass each
   message through `A2UIMessageValidator` before sending it if you want to catch the model's
   mistakes on the agent side; the renderer checks everything again either way.
@@ -370,16 +370,22 @@ Handle(stream.Complete());
   `A2UIResponseParser.ParseJson`.
 - **Lossless reading.** Set `Lossless = true` on `A2UIResponseParserOptions` to keep the answer's
   text exactly as written, every whitespace character included, and to place each block in it.
-  Only `A2UITextPart` and `A2UIBlockPart` are returned. A block comes back whole, once its close
+  Only `A2UITextPart` and `A2UIBlockPart` are returned, until the answer passes `MaxAnswerLength`
+  characters (4,000,000 by default): the stream then ends the answer there, as `Complete()` would,
+  returns one `A2UIErrorPart` saying the rest was not read, and ignores later chunks. A block comes back whole, once its close
   tag arrives, as an `A2UIBlockPart` with its `Index` (from 0), its `Offset` (how many UTF-16 code
   units of text came before it, so it can be drawn between two pieces of Markdown), its `Messages`
   and an `Error` that is null unless part of the block failed; then `Messages` holds only what was
   read before the failure, and the block should be dropped. A block still open when the answer ends
   has the error `The block was not closed.` The text is the answer with the blocks taken out:
   - A block opens only at an open tag that begins a line, after at most three spaces, so a tag
-    mentioned mid-sentence, in inline code or right after another block's close tag is text.
+    mentioned mid-sentence, in inline code or right after another block's close tag is text. A
+    code span may run across lines, as in CommonMark, until a blank line ends its paragraph; a tag
+    inside it is text too. A line feed, a carriage return and the two together each end a line.
   - Inside a Markdown code fence (backticks or tildes, with any info string) everything is text,
-    tags included, until the fence closes.
+    tags included, until the fence closes. A fence may open a list item (`- ```html`); its closing
+    fence is indented like the item's content, and a line indented less ends the item and the
+    fence.
   - A fence whose info string is `json`, followed by an open tag with only whitespace between,
     wraps that block. Its fence line, and the whitespace joining it to the tag, belong to the block,
     and so does a closing fence that follows the close tag with only whitespace between; neither is

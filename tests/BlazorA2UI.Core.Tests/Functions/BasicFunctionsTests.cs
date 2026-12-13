@@ -77,7 +77,7 @@ public sealed class BasicFunctionsTests
     }
 
     /// <summary>
-    /// Proves that a named culture is formatted with as it is.
+    /// Proves that a named culture is formatted as it is.
     /// </summary>
     [Fact]
     public void ResolveCulture_NamedCulture_IsKept()

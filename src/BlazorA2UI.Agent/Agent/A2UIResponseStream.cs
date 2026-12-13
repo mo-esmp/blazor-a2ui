@@ -222,6 +222,64 @@ public sealed class A2UIResponseStream
     private A2UIBlockPart? _heldBlock;
 
     /// <summary>
+    /// Whether the rejected open block is still read as JSON, its strings and comments followed, so that only its own
+    /// close tag ends it. True when the block was rejected inside its JSON value.
+    /// </summary>
+    private bool _trackJson;
+
+    /// <summary>
+    /// How many characters of the answer have been read; lossless mode only.
+    /// </summary>
+    private int _answerLength;
+
+    /// <summary>
+    /// Whether the answer passed <see cref="A2UIResponseParserOptions.MaxAnswerLength"/>, so the rest of it is ignored.
+    /// </summary>
+    private bool _truncated;
+
+    /// <summary>
+    /// Whether the last character read in lossless mode was a carriage return that ended a line, so a line feed right
+    /// after it belongs to the same line break.
+    /// </summary>
+    private bool _afterCr;
+
+    /// <summary>
+    /// The number of backticks that opened the Markdown code span the text is in, or 0 outside one; lossless mode only.
+    /// </summary>
+    private int _spanTicks;
+
+    /// <summary>
+    /// How many backticks the run being read holds so far; lossless mode only.
+    /// </summary>
+    private int _tickRun;
+
+    /// <summary>
+    /// Whether the last character of the text was a backslash that escapes the next one; lossless mode only.
+    /// </summary>
+    private bool _escaped;
+
+    /// <summary>
+    /// Whether the line being read has anything but spaces and tabs; lossless mode only.
+    /// </summary>
+    private bool _lineHasContent;
+
+    /// <summary>
+    /// The column where the content of the last Markdown list item starts, or 0 outside a list; lossless mode only.
+    /// </summary>
+    private int _listIndent;
+
+    /// <summary>
+    /// The column where the content of the list item that holds the open Markdown code fence starts, or 0 when the
+    /// fence is not in a list item; lossless mode only.
+    /// </summary>
+    private int _fenceIndent;
+
+    /// <summary>
+    /// Whether the rest of the line being read belongs to a fence line, so it opens no code span; lossless mode only.
+    /// </summary>
+    private bool _inFenceLine;
+
+    /// <summary>
     /// Creates a reader for one answer.
     /// </summary>
     /// <param name="options">The options, or null for the defaults.</param>
@@ -379,17 +437,40 @@ public sealed class A2UIResponseStream
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="chunk"/> is null.</exception>
     /// <exception cref="InvalidOperationException"><see cref="Complete"/> has already run.</exception>
-    /// <returns>The parts the chunk completes, in order; empty when it completes none.</returns>
+    /// <returns>
+    /// The parts the chunk completes, in order; empty when it completes none. In lossless mode, the chunk that takes the
+    /// answer past <see cref="A2UIResponseParserOptions.MaxAnswerLength"/> ends the answer at that length, as
+    /// <see cref="Complete"/> would, and adds an <see cref="A2UIErrorPart"/>; every chunk after it returns nothing.
+    /// </returns>
     /// <param name="chunk">The chunk.</param>
     public IReadOnlyList<A2UIResponsePart> Append(string chunk)
     {
         ArgumentNullException.ThrowIfNull(chunk);
+        List<A2UIResponsePart> parts = [];
+        if (_truncated)
+        {
+            return parts;
+        }
+
         if (_completed)
         {
             throw new InvalidOperationException("The answer is complete; start a new stream for the next one.");
         }
 
-        List<A2UIResponsePart> parts = [];
+        int room = _options.MaxAnswerLength - _answerLength;
+        if (_lossless && chunk.Length > room)
+        {
+            // Read the answer up to the limit, end it there as Complete would, and ignore the rest.
+            Read(chunk.AsMemory(0, Math.Max(0, room)), parts);
+            _answerLength = _options.MaxAnswerLength;
+            _truncated = true;
+            _completed = true;
+            CompleteLossless(parts);
+            parts.Add(new A2UIErrorPart($"The answer is longer than {_options.MaxAnswerLength} characters; the rest of it was not read."));
+            return parts;
+        }
+
+        _answerLength += chunk.Length;
         Read(chunk.AsMemory(), parts);
         return parts;
     }
@@ -614,47 +695,46 @@ public sealed class A2UIResponseStream
         int i = 0;
         while (i < text.Length)
         {
+            char c = text[i];
+            if (_afterCr)
+            {
+                // A line feed right after a carriage return is the same line break.
+                _afterCr = false;
+                if (c == '\n')
+                {
+                    i++;
+                    continue;
+                }
+            }
+
             if (_column < 0)
             {
-                int newline = text.IndexOf('\n', i);
-                if (newline < 0)
+                i = ScanPlainLine(text, i);
+                if (i == text.Length)
                 {
                     break;
                 }
 
-                i = newline + 1;
-                _column = 0;
-                continue;
-            }
-
-            char c = text[i];
-            if (c == '\n')
-            {
+                EndLine(text[i]);
                 i++;
-                _column = 0;
                 continue;
             }
 
-            if (c == ' ' && _column < 3)
+            if (c is '\n' or '\r')
+            {
+                EndLine(c);
+                i++;
+                continue;
+            }
+
+            if (c == ' ')
             {
                 i++;
                 _column++;
                 continue;
             }
 
-            LineStep step = LineStep.Plain;
-            int next = i;
-            if (c is '`' or '~')
-            {
-                step = ReadFenceLine(text, i, final, out next);
-            }
-            else if (c == '<' && _fenceChar == '\0')
-            {
-                next = OpenTagAt(text, i, final);
-                step = next < 0 ? LineStep.Wait : next > 0 ? LineStep.Block : LineStep.Plain;
-            }
-
-            switch (step)
+            switch (ReadLineStart(text, i, final, out int start, out int next))
             {
                 case LineStep.Wait:
                     EmitLosslessText(text.AsSpan(0, i), parts);
@@ -663,10 +743,12 @@ public sealed class A2UIResponseStream
                 case LineStep.Fence:
                     i = next;
                     _column = 0;
+                    _lineHasContent = false;
+                    _afterCr = text[next - 1] == '\r';
                     break;
                 case LineStep.Block:
-                    EmitLosslessText(text.AsSpan(0, i), parts);
-                    _source.Append(text, i, next - i);
+                    EmitLosslessText(text.AsSpan(0, start), parts);
+                    _source.Append(text, start, next - start);
                     _inBlock = true;
                     return text.AsMemory(next);
                 default:
@@ -680,7 +762,277 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Reads a line that starts, after at most three spaces, with a backtick or a tilde: a Markdown fence line that
+    /// Reads the first character after a line's leading spaces in lossless mode, with <see cref="_column"/> spaces
+    /// before it: a Markdown list marker, a fence line, an open tag, or plain text. Inside a code fence only a closing
+    /// fence counts, and a line indented less than the list item that holds the fence ends the fence.
+    /// </summary>
+    /// <returns>What the line is.</returns>
+    /// <param name="text">The text.</param>
+    /// <param name="i">Where the character is.</param>
+    /// <param name="final">Whether the answer has ended, so the line cannot grow.</param>
+    /// <param name="start">Set to where a block's source starts, for <see cref="LineStep.Block"/>.</param>
+    /// <param name="next">
+    /// Set to where reading goes on: after the fence line for <see cref="LineStep.Fence"/>, after the open tag for
+    /// <see cref="LineStep.Block"/>.
+    /// </param>
+    private LineStep ReadLineStart(string text, int i, bool final, out int start, out int next)
+    {
+        char c = text[i];
+        int indent = _column;
+        start = i;
+        next = i;
+        if (_fenceChar != '\0')
+        {
+            if (indent >= _fenceIndent)
+            {
+                return c is '`' or '~' && indent <= _fenceIndent + 3 ? ReadFence(text, i, final, _fenceIndent, out next) : LineStep.Plain;
+            }
+
+            // The line is outside the list item that holds the fence, so the item and its fence have ended.
+            CloseFence();
+        }
+
+        if (indent <= _listIndent + 3 && (c is '-' or '+' or '*' || char.IsAsciiDigit(c)))
+        {
+            int content = ListMarkerEnd(text, i, final);
+            if (content < 0)
+            {
+                return LineStep.Wait;
+            }
+
+            if (content > 0)
+            {
+                // A fence may open a list item; its content, and the fence's, starts after the marker.
+                _listIndent = indent + content - i;
+                if (text[content] is not ('`' or '~'))
+                {
+                    return LineStep.Plain;
+                }
+
+                LineStep step = ReadFence(text, content, final, _listIndent, out next);
+                if (step == LineStep.Block)
+                {
+                    start = content;
+                }
+
+                return step;
+            }
+        }
+
+        if (indent < _listIndent)
+        {
+            _listIndent = 0;
+        }
+
+        if (indent > _listIndent + 3)
+        {
+            return LineStep.Plain;
+        }
+
+        if (c is '`' or '~')
+        {
+            return ReadFence(text, i, final, _listIndent, out next);
+        }
+
+        if (c == '<' && indent <= 3 && _spanTicks == 0)
+        {
+            next = OpenTagAt(text, i, final);
+            return next < 0 ? LineStep.Wait : next > 0 ? LineStep.Block : LineStep.Plain;
+        }
+
+        return LineStep.Plain;
+    }
+
+    /// <summary>
+    /// Reads a fence line with <see cref="ReadFenceLine"/>, and records the list indentation of a code fence it opens.
+    /// </summary>
+    /// <returns>What the line is.</returns>
+    /// <param name="text">The text.</param>
+    /// <param name="start">Where the line's first backtick or tilde is.</param>
+    /// <param name="final">Whether the answer has ended, so the line cannot grow.</param>
+    /// <param name="indent">The column where the content of the list item that holds the line starts, or 0.</param>
+    /// <param name="next">Set as <see cref="ReadFenceLine"/> sets it.</param>
+    private LineStep ReadFence(string text, int start, bool final, int indent, out int next)
+    {
+        bool open = _fenceChar != '\0';
+        LineStep step = ReadFenceLine(text, start, final, out next);
+        if (open != (_fenceChar != '\0'))
+        {
+            _fenceIndent = open ? 0 : indent;
+            ClearSpan();
+
+            // A closing fence line read from its first characters goes on as plain text, which is still the fence's.
+            _inFenceLine = step == LineStep.Plain;
+        }
+
+        return step;
+    }
+
+    /// <summary>
+    /// Returns where the content of a Markdown list item starts: after a bullet (<c>-</c>, <c>+</c>, <c>*</c>) or one
+    /// to nine digits and a <c>.</c> or <c>)</c>, and one to four spaces, at a character that does not end the line.
+    /// </summary>
+    /// <returns>
+    /// That index; 0 when no list marker starts there; -1 when the text ends before that can be told and
+    /// <paramref name="final"/> is false.
+    /// </returns>
+    /// <param name="text">The text.</param>
+    /// <param name="i">Where the marker would start.</param>
+    /// <param name="final">Whether the answer has ended.</param>
+    private static int ListMarkerEnd(string text, int i, bool final)
+    {
+        int j = i + 1;
+        if (char.IsAsciiDigit(text[i]))
+        {
+            while (j < text.Length && j - i < 9 && char.IsAsciiDigit(text[j]))
+            {
+                j++;
+            }
+
+            if (j == text.Length)
+            {
+                return final ? 0 : -1;
+            }
+
+            if (text[j] is not ('.' or ')'))
+            {
+                return 0;
+            }
+
+            j++;
+        }
+
+        int content = j;
+        while (content < text.Length && text[content] == ' ' && content - j < 5)
+        {
+            content++;
+        }
+
+        if (content == text.Length)
+        {
+            return final ? 0 : -1;
+        }
+
+        // Five spaces or more after the marker start indented code, which never opens a fence.
+        int spaces = content - j;
+        return spaces is 0 or 5 || text[content] is '\n' or '\r' ? 0 : content;
+    }
+
+    /// <summary>
+    /// Reads plain text in lossless mode up to the end of its line, following Markdown code spans outside code fences.
+    /// </summary>
+    /// <returns>Where the line break is, or the text's length when the line goes on.</returns>
+    /// <param name="text">The text.</param>
+    /// <param name="i">Where to start.</param>
+    private int ScanPlainLine(string text, int i)
+    {
+        if (_fenceChar != '\0' || _inFenceLine)
+        {
+            int lineBreak = text.AsSpan(i).IndexOfAny('\r', '\n');
+            return lineBreak < 0 ? text.Length : i + lineBreak;
+        }
+
+        for (; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c is '\n' or '\r')
+            {
+                return i;
+            }
+
+            if (c is not (' ' or '\t'))
+            {
+                _lineHasContent = true;
+            }
+
+            if (c == '`')
+            {
+                // An escaped backtick is a literal one; any other joins the run being read.
+                if (_escaped)
+                {
+                    _escaped = false;
+                }
+                else
+                {
+                    _tickRun++;
+                }
+
+                continue;
+            }
+
+            EndTickRun();
+
+            // A backslash escapes the next character outside a code span; inside one it is literal.
+            _escaped = !_escaped && c == '\\' && _spanTicks == 0;
+        }
+
+        return i;
+    }
+
+    /// <summary>
+    /// Ends a run of backticks: it opens a code span outside one, and closes the open one when it is as long.
+    /// </summary>
+    private void EndTickRun()
+    {
+        if (_tickRun == 0)
+        {
+            return;
+        }
+
+        if (_spanTicks == 0)
+        {
+            _spanTicks = _tickRun;
+        }
+        else if (_spanTicks == _tickRun)
+        {
+            _spanTicks = 0;
+        }
+
+        _tickRun = 0;
+    }
+
+    /// <summary>
+    /// Ends a line in lossless mode. A blank line ends the paragraph, and with it a code span that never closed.
+    /// </summary>
+    /// <param name="lineBreak">The line break's character: a line feed or a carriage return.</param>
+    private void EndLine(char lineBreak)
+    {
+        EndTickRun();
+        if (_column >= 0 || !_lineHasContent)
+        {
+            ClearSpan();
+        }
+
+        _escaped = false;
+        _lineHasContent = false;
+        _inFenceLine = false;
+        _column = 0;
+        _afterCr = lineBreak == '\r';
+    }
+
+    /// <summary>
+    /// Forgets the open code span and the backticks and backslash being read.
+    /// </summary>
+    private void ClearSpan()
+    {
+        _spanTicks = 0;
+        _tickRun = 0;
+        _escaped = false;
+    }
+
+    /// <summary>
+    /// Ends the open Markdown code fence.
+    /// </summary>
+    private void CloseFence()
+    {
+        _fenceChar = '\0';
+        _fenceLength = 0;
+        _fenceIndent = 0;
+        ClearSpan();
+    }
+
+    /// <summary>
+    /// Reads a line that starts, after its indentation, with a backtick or a tilde: a Markdown fence line that
     /// opens or closes a code fence, or a <c>json</c> fence line that wraps a block. Opens or closes the code fence, or
     /// records the wrapper, as the line says.
     /// </summary>
@@ -699,7 +1051,8 @@ public sealed class A2UIResponseStream
         // Only the line's first MaxHeldLength characters decide what it is, so it is never held back for longer. A
         // longer line is a fence line when those characters say so, and never wraps a block.
         int visibleEnd = Math.Min(text.Length, start + MaxHeldLength);
-        int newline = text.IndexOf('\n', start, visibleEnd - start);
+        int newline = text.AsSpan(start, visibleEnd - start).IndexOfAny('\r', '\n');
+        newline = newline < 0 ? -1 : start + newline;
         bool longLine = newline < 0 && visibleEnd - start == MaxHeldLength;
         bool known = newline >= 0 || longLine || final;
         int lineEnd = newline >= 0 ? newline : visibleEnd;
@@ -1177,7 +1530,7 @@ public sealed class A2UIResponseStream
         while (_position < _length)
         {
             char c = _buffer[_position];
-            if (_inString && !_rejected)
+            if (_inString)
             {
                 if (c == '\\')
                 {
@@ -1212,7 +1565,7 @@ public sealed class A2UIResponseStream
                 }
             }
 
-            if (_rejected)
+            if (_rejected && !_trackJson)
             {
                 _position++;
                 continue;
@@ -1230,6 +1583,19 @@ public sealed class A2UIResponseStream
                 {
                     continue;
                 }
+            }
+
+            if (_rejected)
+            {
+                // Skip the rest of the JSON, following its strings to the block's own close tag.
+                if (c is '"' or '\u201C' or '\u201D')
+                {
+                    _inString = true;
+                    _curlyString = c != '"';
+                }
+
+                _position++;
+                continue;
             }
 
             if (_shape == BlockShape.Unknown)
@@ -1323,14 +1689,7 @@ public sealed class A2UIResponseStream
 
         if (c == '`')
         {
-            int newline = Array.IndexOf(_buffer, '\n', _position, _length - _position);
-            if (newline < 0)
-            {
-                return false;
-            }
-
-            _position = newline + 1;
-            return true;
+            return SkipInnerFence(parts);
         }
 
         if (c == '[')
@@ -1350,6 +1709,71 @@ public sealed class A2UIResponseStream
             _depth = 1;
             _position++;
             return true;
+        }
+
+        Reject(parts, "An A2UI JSON block must hold a JSON array of messages.");
+        return true;
+    }
+
+    /// <summary>
+    /// Skips a Markdown fence line inside a block, before its JSON: three or more backticks and an info string without
+    /// backticks, up to the line break. Anything else that starts with a backtick rejects the block, and a close tag on
+    /// the fence line ends it.
+    /// </summary>
+    /// <returns>False when the scan must wait for more text.</returns>
+    /// <param name="parts">Receives an error when the block does not start with a fence line.</param>
+    private bool SkipInnerFence(List<A2UIResponsePart> parts)
+    {
+        int run = _position;
+        while (run < _length && _buffer[run] == '`')
+        {
+            run++;
+        }
+
+        if (run == _length)
+        {
+            return false;
+        }
+
+        if (run - _position >= 3)
+        {
+            int i = run;
+            for (; i < _length; i++)
+            {
+                char c = _buffer[i];
+                if (c is '\n' or '\r')
+                {
+                    _position = i + 1;
+                    return true;
+                }
+
+                if (c == '<')
+                {
+                    TagMatch match = CloseTagAt(i, out _);
+                    if (match == TagMatch.Partial)
+                    {
+                        return false;
+                    }
+
+                    if (match == TagMatch.Full)
+                    {
+                        // The scan reads the close tag next, which ends the empty block.
+                        _position = i;
+                        return true;
+                    }
+                }
+
+                if (c == '`')
+                {
+                    break;
+                }
+            }
+
+            // Without its line break in sight, the fence line may still be arriving.
+            if (i == _length)
+            {
+                return false;
+            }
         }
 
         Reject(parts, "An A2UI JSON block must hold a JSON array of messages.");
@@ -1622,7 +2046,7 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Rejects the open block: reports the error and skips the rest of the block.
+    /// Rejects the open block: reports the error and skips the rest of the block, up to its own close tag.
     /// </summary>
     /// <param name="parts">Receives the error.</param>
     /// <param name="error">What went wrong.</param>
@@ -1630,8 +2054,15 @@ public sealed class A2UIResponseStream
     {
         parts.Add(new A2UIErrorPart(error));
         _rejected = true;
-        _inString = false;
-        _comment = CommentKind.None;
+
+        // Inside the block's JSON value its strings and comments are still followed, so a close tag in a string does
+        // not end the block and leave the rest of its JSON as text. Elsewhere the block's text is not JSON.
+        _trackJson = _shape != BlockShape.Unknown && !_closed;
+        if (!_trackJson)
+        {
+            _inString = false;
+            _comment = CommentKind.None;
+        }
     }
 
     /// <summary>
@@ -1657,6 +2088,8 @@ public sealed class A2UIResponseStream
 
         // In lossless mode the rest of the close tag's line is plain text.
         _column = -1;
+        _lineHasContent = true;
+        _trackJson = false;
     }
 
     /// <summary>
