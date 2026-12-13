@@ -7,6 +7,12 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+## 1.1.0 (2026-12-13)
+
+A minor release: it adds lossless reading to the response parser and fixes bugs in the parser and
+the formatting functions, with no breaking change. Update with `dotnet add package BlazorA2UI`
+(and the same for the other three packages).
+
 ### BlazorA2UI.Core
 
 - Formatting functions (`formatNumber`, `formatCurrency`, `formatDate`, `pluralize`) still format
