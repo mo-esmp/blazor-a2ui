@@ -40,13 +40,13 @@ public static partial class BasicFunctions
     }
 
     /// <summary>
-    /// Returns the culture to format with: the given one, else the current culture, with the invariant culture replaced by en-US.
+    /// Returns the culture to format with: the given one, else the current culture.
     /// </summary>
-    private static CultureInfo ResolveCulture(CultureInfo? culture)
-    {
-        culture ??= CultureInfo.CurrentCulture;
-        return string.IsNullOrEmpty(culture.Name) ? CultureInfo.GetCultureInfo("en-US") : culture;
-    }
+    /// <remarks>
+    /// The invariant culture is kept as it is rather than replaced by a named culture, because an app built with
+    /// <c>InvariantGlobalization</c> has no named cultures and throws <see cref="CultureNotFoundException"/> for one.
+    /// </remarks>
+    internal static CultureInfo ResolveCulture(CultureInfo? culture) => culture ?? CultureInfo.CurrentCulture;
 
     /// <summary>
     /// Wraps a synchronous function as an <see cref="A2UIFunction"/>.

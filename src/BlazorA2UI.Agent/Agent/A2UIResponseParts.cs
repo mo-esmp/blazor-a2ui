@@ -28,6 +28,11 @@ public sealed record A2UIErrorPart(string Error) : A2UIResponsePart;
 /// A whole A2UI JSON block, returned only when <see cref="A2UIResponseParserOptions.Lossless"/> is on and only once the
 /// block has closed.
 /// </summary>
+/// <remarks>
+/// Inserting each block's <see cref="Source"/> into the text at its <see cref="Offset"/>, in order and counting the
+/// sources already inserted, gives back the answer exactly as written. A consumer that drops a block can therefore put
+/// its source back where it stood; for a <see cref="Wrapped"/> block that keeps a fenced code example visible.
+/// </remarks>
 /// <param name="Index">The block's place among the answer's blocks, counted from 0.</param>
 /// <param name="Offset">
 /// How many UTF-16 code units of text were returned before the block, so the block belongs at that point of the text.
@@ -40,7 +45,21 @@ public sealed record A2UIErrorPart(string Error) : A2UIResponsePart;
 /// What went wrong, or null when the whole block was read. A block with an error should be dropped, since later
 /// messages may depend on the one that failed.
 /// </param>
-public sealed record A2UIBlockPart(int Index, int Offset, IReadOnlyList<JsonObject> Messages, string? Error) : A2UIResponsePart;
+/// <param name="Wrapped">
+/// Whether a Markdown fence whose info string is <c>json</c> wrapped the block, so its fence lines are in
+/// <paramref name="Source"/> rather than the text.
+/// </param>
+/// <param name="Source">
+/// The characters taken out of the text for the block, exactly as written: its tags and JSON, and for a wrapped block
+/// its fence lines and the whitespace joining them to the tags. A closing fence's line break stays in the text.
+/// </param>
+public sealed record A2UIBlockPart(
+    int Index,
+    int Offset,
+    IReadOnlyList<JsonObject> Messages,
+    string? Error,
+    bool Wrapped,
+    string Source) : A2UIResponsePart;
 
 /// <summary>
 /// Options for <see cref="A2UIResponseParser"/> and <see cref="A2UIResponseStream"/>.
@@ -55,8 +74,13 @@ public sealed class A2UIResponseParserOptions
 
     /// <summary>
     /// Gets the longest block accepted, in characters from the end of its open tag to the end of its close tag. The
-    /// stream never holds more than this of one block. The default is one million.
+    /// stream never reads more than this of one block's JSON. The default is one million.
     /// </summary>
+    /// <remarks>
+    /// In lossless mode the stream also keeps each block's <see cref="A2UIBlockPart.Source"/> until it returns the
+    /// block, and a block past this limit is still followed to its close tag, so the memory one block takes is its
+    /// length. Bound the answer itself, as a model's output limit does.
+    /// </remarks>
     public int MaxBlockLength { get; init; } = 1_000_000;
 
     /// <summary>
@@ -85,6 +109,12 @@ public sealed class A2UIResponseParserOptions
     /// </para>
     /// <para>
     /// A block still open when the answer ends is returned with the error <c>The block was not closed.</c>
+    /// </para>
+    /// <para>
+    /// So that the stream never holds text back for long, a fence line is read from its first 256 characters (a longer
+    /// one never wraps a block, and opens or closes a code fence as those characters say), fewer than 256 whitespace
+    /// characters may join a <c>json</c> fence line to its open tag, and a closing fence counts only when its line ends
+    /// fewer than 256 characters after the close tag.
     /// </para>
     /// </remarks>
     public bool Lossless { get; init; }

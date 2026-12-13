@@ -395,6 +395,19 @@ Handle(stream.Complete());
     Bye
     ````
 
+  - Each block also carries `Wrapped`, whether a `json` fence wrapped it, and `Source`, the exact
+    characters taken out of the text for it: its tags and JSON and, for a wrapped block, its fence
+    lines and the whitespace joining them to the tags (a closing fence's line break stays text). In
+    the answer above, `Source` is ``"```json\n<a2ui-json>[…]</a2ui-json>\n```"``. Inserting each
+    block's `Source` into the text at its `Offset`, in order and counting the sources already
+    inserted, gives back the answer exactly as written. So a consumer that drops a block may put its
+    `Source` back where it stood instead of losing it: when a `json` fence in a coding answer holds
+    an A2UI sample meant to be read as code, not drawn, the code stays visible.
+  - So that the stream never holds text back for long, a fence line is read from its first 256
+    characters (a longer one never wraps a block), fewer than 256 whitespace characters may join a
+    `json` fence line to its open tag, and a closing fence counts only when its line ends fewer than
+    256 characters after the close tag.
+
   ```csharp
   A2UIResponseStream stream = new(new A2UIResponseParserOptions { Lossless = true });
   StringBuilder text = new();

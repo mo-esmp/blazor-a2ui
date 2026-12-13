@@ -41,6 +41,14 @@ public sealed class A2UIResponseStream
     private const int MaxOpenTagLength = 256;
 
     /// <summary>
+    /// In lossless mode, the most characters of each run of text held back while it may still belong to a block's
+    /// <c>json</c> fence: a fence line, the whitespace between a <c>json</c> fence line and its open tag, and the text
+    /// from a wrapped block's close tag to the end of its closing fence. A run that reaches it is decided at once, so
+    /// held text stays bounded however the answer is split.
+    /// </summary>
+    private const int MaxHeldLength = 256;
+
+    /// <summary>
     /// The most characters of a chunk added to the open block before it is scanned.
     /// </summary>
     private const int SliceLength = 4096;
@@ -202,6 +210,16 @@ public sealed class A2UIResponseStream
     /// How many characters opened the <c>json</c> fence in <see cref="_wrapperChar"/>.
     /// </summary>
     private int _wrapperLength;
+
+    /// <summary>
+    /// The characters taken out of the text for the open block so far, fence lines included; lossless mode only.
+    /// </summary>
+    private readonly StringBuilder _source = new();
+
+    /// <summary>
+    /// A wrapped block that has closed, held until it is known whether a closing fence follows; lossless mode only.
+    /// </summary>
+    private A2UIBlockPart? _heldBlock;
 
     /// <summary>
     /// Creates a reader for one answer.
@@ -450,6 +468,11 @@ public sealed class A2UIResponseStream
 
                 int take = Math.Min(pending.Length, Math.Min(SliceLength, allowance));
                 AppendToBlock(pending.Span[..take]);
+                if (_lossless)
+                {
+                    _source.Append(pending.Span[..take]);
+                }
+
                 ReadOnlyMemory<char> rest = pending[take..];
                 pending = ReadOnlyMemory<char>.Empty;
                 int end = ScanBlock(target);
@@ -462,7 +485,19 @@ public sealed class A2UIResponseStream
                 pending = string.Concat(_buffer.AsSpan(end, _length - end), rest.Span).AsMemory();
                 if (_lossless)
                 {
-                    EmitBlock(TakeBlock(null), parts);
+                    // What follows the close tag is the tail of what was added to the block, and is not the block's.
+                    _source.Length -= _length - end;
+                    A2UIBlockPart block = TakeBlock(null);
+
+                    // A wrapped block waits for its closing fence, which belongs to its source.
+                    if (block.Wrapped)
+                    {
+                        _heldBlock = block;
+                    }
+                    else
+                    {
+                        EmitBlock(block, parts);
+                    }
                 }
 
                 EndBlock();
@@ -529,7 +564,7 @@ public sealed class A2UIResponseStream
                 return;
             }
 
-            if (_wrapperChar == '\0' && _text.Length == 0)
+            if (_heldBlock is null && _text.Length == 0)
             {
                 return;
             }
@@ -554,7 +589,7 @@ public sealed class A2UIResponseStream
     {
         string text = _text.ToString();
         _text.Clear();
-        if (_wrapperChar != '\0')
+        if (_heldBlock is { } held)
         {
             // A wrapped block has closed. Its closing fence, and the whitespace before it, belong to the block and its
             // line break is text; without a closing fence, what follows is ordinary text.
@@ -566,10 +601,14 @@ public sealed class A2UIResponseStream
             }
 
             ClearWrapper();
+            _heldBlock = null;
             if (fenceEnd >= 0)
             {
+                held = held with { Source = string.Concat(held.Source, text.AsSpan(0, fenceEnd)) };
                 text = text[fenceEnd..];
             }
+
+            EmitBlock(held, parts);
         }
 
         int i = 0;
@@ -627,6 +666,7 @@ public sealed class A2UIResponseStream
                     break;
                 case LineStep.Block:
                     EmitLosslessText(text.AsSpan(0, i), parts);
+                    _source.Append(text, i, next - i);
                     _inBlock = true;
                     return text.AsMemory(next);
                 default:
@@ -655,15 +695,23 @@ public sealed class A2UIResponseStream
     private LineStep ReadFenceLine(string text, int start, bool final, out int next)
     {
         char c = text[start];
+
+        // Only the line's first MaxHeldLength characters decide what it is, so it is never held back for longer. A
+        // longer line is a fence line when those characters say so, and never wraps a block.
+        int visibleEnd = Math.Min(text.Length, start + MaxHeldLength);
+        int newline = text.IndexOf('\n', start, visibleEnd - start);
+        bool longLine = newline < 0 && visibleEnd - start == MaxHeldLength;
+        bool known = newline >= 0 || longLine || final;
+        int lineEnd = newline >= 0 ? newline : visibleEnd;
         int run = start;
-        while (run < text.Length && text[run] == c)
+        while (run < lineEnd && text[run] == c)
         {
             run++;
         }
 
         next = run;
         int count = run - start;
-        if (run == text.Length && !final)
+        if (run == lineEnd && !known)
         {
             return LineStep.Wait;
         }
@@ -673,8 +721,7 @@ public sealed class A2UIResponseStream
             return LineStep.Plain;
         }
 
-        int newline = text.IndexOf('\n', run);
-        ReadOnlySpan<char> info = text.AsSpan(run, (newline < 0 ? text.Length : newline) - run);
+        ReadOnlySpan<char> info = text.AsSpan(run, lineEnd - run);
         if (_fenceChar != '\0')
         {
             if (c != _fenceChar || count < _fenceLength || !info.IsWhiteSpace())
@@ -682,13 +729,20 @@ public sealed class A2UIResponseStream
                 return LineStep.Plain;
             }
 
-            if (newline < 0 && !final)
+            if (!known)
             {
                 return LineStep.Wait;
             }
 
             _fenceChar = '\0';
-            next = newline < 0 ? text.Length : newline + 1;
+
+            // Without its line break in sight, the rest of the line is the closing fence's, read as plain text.
+            if (newline < 0)
+            {
+                return LineStep.Plain;
+            }
+
+            next = newline + 1;
             return LineStep.Fence;
         }
 
@@ -698,36 +752,53 @@ public sealed class A2UIResponseStream
             return LineStep.Plain;
         }
 
+        if (!known)
+        {
+            return LineStep.Wait;
+        }
+
         if (newline < 0)
         {
-            return final ? LineStep.Plain : LineStep.Wait;
+            // A long line opens a code fence, and the rest of it is its info string; at the answer's end it opens none.
+            if (longLine)
+            {
+                _fenceChar = c;
+                _fenceLength = count;
+            }
+
+            return LineStep.Plain;
         }
 
         if (info.Trim().Equals("json", StringComparison.OrdinalIgnoreCase))
         {
+            // At most MaxHeldLength whitespace characters may join the fence line to the open tag.
             int tag = newline + 1;
-            while (tag < text.Length && char.IsWhiteSpace(text[tag]))
+            int limit = Math.Min(text.Length, tag + MaxHeldLength);
+            while (tag < limit && char.IsWhiteSpace(text[tag]))
             {
                 tag++;
             }
 
-            if (tag == text.Length && !final)
+            if (tag - newline - 1 < MaxHeldLength)
             {
-                return LineStep.Wait;
-            }
+                if (tag == text.Length && !final)
+                {
+                    return LineStep.Wait;
+                }
 
-            int close = tag < text.Length ? OpenTagAt(text, tag, final) : 0;
-            if (close < 0)
-            {
-                return LineStep.Wait;
-            }
+                int close = tag < text.Length ? OpenTagAt(text, tag, final) : 0;
+                if (close < 0)
+                {
+                    return LineStep.Wait;
+                }
 
-            if (close > 0)
-            {
-                _wrapperChar = c;
-                _wrapperLength = count;
-                next = close;
-                return LineStep.Block;
+                if (close > 0)
+                {
+                    _wrapperChar = c;
+                    _wrapperLength = count;
+                    next = close;
+                    return LineStep.Block;
+                }
             }
         }
 
@@ -761,7 +832,8 @@ public sealed class A2UIResponseStream
 
     /// <summary>
     /// Returns where the fence that closes a closed block's <c>json</c> fence ends, after the whitespace that follows
-    /// the close tag: past its fence characters and the spaces and tabs after them, before its line break.
+    /// the close tag: past its fence characters and the spaces and tabs after them, before its line break. A closing
+    /// fence whose line ends <see cref="MaxHeldLength"/> or more characters after the close tag does not count.
     /// </summary>
     /// <returns>
     /// That index; -1 when the text ends before it can be told and <paramref name="final"/> is false; -2 when no
@@ -770,6 +842,25 @@ public sealed class A2UIResponseStream
     /// <param name="text">The text after the close tag.</param>
     /// <param name="final">Whether the answer has ended.</param>
     private int ClosingFenceEnd(string text, bool final)
+    {
+        // A closing fence counts only when its line ends within MaxHeldLength characters of the close tag, so the text
+        // after a wrapped block is never held back for longer. Undecided at that length means no closing fence.
+        int end = ClosingFenceEndUnbounded(text, final);
+        if (end >= MaxHeldLength || (end == -1 && text.Length >= MaxHeldLength))
+        {
+            return -2;
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// Returns where the fence that closes a closed block's <c>json</c> fence ends, however far from the close tag.
+    /// </summary>
+    /// <returns>As <see cref="ClosingFenceEnd"/> does.</returns>
+    /// <param name="text">The text after the close tag.</param>
+    /// <param name="final">Whether the answer has ended.</param>
+    private int ClosingFenceEndUnbounded(string text, bool final)
     {
         int start = 0;
         while (start < text.Length && char.IsWhiteSpace(text[start]))
@@ -808,7 +899,8 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
-    /// Makes the open block's part from the messages and errors held for it, and forgets them.
+    /// Makes the open block's part from the messages and errors held for it, and forgets them, with the characters
+    /// taken out of the text for it so far.
     /// </summary>
     /// <returns>The part, with the next index and the text returned so far as its offset.</returns>
     /// <param name="error">The block's error, or null to use its first held error, if any.</param>
@@ -828,7 +920,9 @@ public sealed class A2UIResponseStream
         }
 
         _blockParts.Clear();
-        return new A2UIBlockPart(_blocks, _textLength, messages, error);
+        string source = _source.ToString();
+        _source.Clear();
+        return new A2UIBlockPart(_blocks, _textLength, messages, error, _wrapperChar != '\0', source);
     }
 
     /// <summary>
