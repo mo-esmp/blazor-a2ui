@@ -17,6 +17,11 @@ namespace BlazorA2UI.Agent;
 /// message it cannot read becomes an <see cref="A2UIErrorPart"/>, and the rest of that block is skipped. The instance
 /// is for one answer and is not safe for concurrent use.
 /// </para>
+/// <para>
+/// With <see cref="A2UIResponseParserOptions.Lossless"/> on, text is returned exactly as written and each block as one
+/// <see cref="A2UIBlockPart"/> once it closes, with its offset into that text; the options property says where a block
+/// may open and how a Markdown fence around it is read.
+/// </para>
 /// </remarks>
 public sealed class A2UIResponseStream
 {
@@ -152,6 +157,68 @@ public sealed class A2UIResponseStream
     private bool _completed;
 
     /// <summary>
+    /// Whether the answer is read losslessly, as <see cref="A2UIResponseParserOptions.Lossless"/> asks.
+    /// </summary>
+    private readonly bool _lossless;
+
+    /// <summary>
+    /// The open block's messages and errors, held until the block closes; lossless mode only.
+    /// </summary>
+    private readonly List<A2UIResponsePart> _blockParts = [];
+
+    /// <summary>
+    /// How many UTF-16 code units of text have been returned; lossless mode only.
+    /// </summary>
+    private int _textLength;
+
+    /// <summary>
+    /// How many blocks have been returned; lossless mode only.
+    /// </summary>
+    private int _blocks;
+
+    /// <summary>
+    /// Where the start of <see cref="_text"/> is in its line: after this many leading spaces, or -1 when the rest of the
+    /// line is plain text. Lossless mode only.
+    /// </summary>
+    private int _column;
+
+    /// <summary>
+    /// The character of the open Markdown code fence, or <c>\0</c> outside one; lossless mode only.
+    /// </summary>
+    private char _fenceChar;
+
+    /// <summary>
+    /// How many characters opened the open Markdown code fence; lossless mode only.
+    /// </summary>
+    private int _fenceLength;
+
+    /// <summary>
+    /// The character of the <c>json</c> fence that wraps the open or held block, or <c>\0</c> when it has none.
+    /// </summary>
+    private char _wrapperChar;
+
+    /// <summary>
+    /// How many characters opened the <c>json</c> fence that wraps the open or held block.
+    /// </summary>
+    private int _wrapperLength;
+
+    /// <summary>
+    /// The text from the wrapping fence to the end of the open tag, kept while the fence may still turn out to be an
+    /// ordinary code fence; otherwise null.
+    /// </summary>
+    private string? _wrapperPrefix;
+
+    /// <summary>
+    /// The wrapped block as written, kept as long as <see cref="_wrapperPrefix"/>; otherwise null.
+    /// </summary>
+    private StringBuilder? _raw;
+
+    /// <summary>
+    /// A wrapped block that has closed, held until it is known whether a closing fence follows it.
+    /// </summary>
+    private A2UIBlockPart? _heldBlock;
+
+    /// <summary>
     /// Creates a reader for one answer.
     /// </summary>
     /// <param name="options">The options, or null for the defaults.</param>
@@ -170,6 +237,7 @@ public sealed class A2UIResponseStream
         _options = options ?? new A2UIResponseParserOptions();
         _wrapped = wrapped;
         _inBlock = !wrapped;
+        _lossless = _options.Lossless && wrapped;
     }
 
     /// <summary>
@@ -278,6 +346,32 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
+    /// What the start of a line means in lossless mode.
+    /// </summary>
+    private enum LineStep
+    {
+        /// <summary>
+        /// The rest of the line is plain text.
+        /// </summary>
+        Plain,
+
+        /// <summary>
+        /// The text ends before it can be told.
+        /// </summary>
+        Wait,
+
+        /// <summary>
+        /// The line opens or closes a Markdown code fence, and is text.
+        /// </summary>
+        Fence,
+
+        /// <summary>
+        /// A block starts there.
+        /// </summary>
+        Block,
+    }
+
+    /// <summary>
     /// Reads the next chunk of the answer.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="chunk"/> is null.</exception>
@@ -293,17 +387,79 @@ public sealed class A2UIResponseStream
         }
 
         List<A2UIResponsePart> parts = [];
-        ReadOnlyMemory<char> pending = chunk.AsMemory();
+        Read(chunk.AsMemory(), parts);
+        return parts;
+    }
+
+    /// <summary>
+    /// Ends the answer and returns what was held back: the last text, and an error for a block that never closed.
+    /// Calling it again returns nothing.
+    /// </summary>
+    /// <returns>The remaining parts, in order.</returns>
+    public IReadOnlyList<A2UIResponsePart> Complete()
+    {
+        List<A2UIResponsePart> parts = [];
+        if (_completed)
+        {
+            return parts;
+        }
+
+        _completed = true;
+        if (_lossless)
+        {
+            CompleteLossless(parts);
+            return parts;
+        }
+
+        if (_inBlock && !_rejected)
+        {
+            if (_shape == BlockShape.Unknown)
+            {
+                parts.Add(new A2UIErrorPart(_wrapped ? "The answer ended inside an A2UI JSON block with nothing in it." : "The JSON is empty."));
+            }
+            else if (!_closed)
+            {
+                parts.Add(new A2UIErrorPart(_wrapped
+                    ? $"The answer ended inside an A2UI JSON block before its JSON was complete. Close every block with {A2UIResponseParser.CloseTag}."
+                    : "The JSON ended before it was complete."));
+            }
+            else if (_comment != CommentKind.None || (_position < _length && _buffer[_position] == '/'))
+            {
+                parts.Add(new A2UIErrorPart(_wrapped
+                    ? "The answer ended inside an unfinished comment in an A2UI JSON block."
+                    : "The JSON ends with an unfinished comment."));
+            }
+        }
+
+        if (_text.Length > 0)
+        {
+            EmitText(_text.ToString(), parts, TextEnd.Answer);
+            _text.Clear();
+        }
+
+        return parts;
+    }
+
+    /// <summary>
+    /// Reads text of the answer, returning the parts it completes.
+    /// </summary>
+    /// <param name="pending">The text.</param>
+    /// <param name="parts">Receives the parts.</param>
+    private void Read(ReadOnlyMemory<char> pending, List<A2UIResponsePart> parts)
+    {
         while (pending.Length > 0)
         {
             if (_inBlock)
             {
+                // In lossless mode a block's messages and errors are held until it closes, then returned as one part.
+                List<A2UIResponsePart> target = _lossless ? _blockParts : parts;
+
                 // Feed the block a slice at a time, never past its limit, so a large chunk cannot grow the buffer past
                 // the limit and text after the close tag is not counted as part of the block.
                 int allowance = _rejected ? SliceLength : _options.MaxBlockLength - _blockLength;
                 if (allowance <= 0)
                 {
-                    Reject(parts, $"The A2UI JSON block is longer than {_options.MaxBlockLength} characters.");
+                    Reject(target, $"The A2UI JSON block is longer than {_options.MaxBlockLength} characters.");
                     continue;
                 }
 
@@ -311,7 +467,7 @@ public sealed class A2UIResponseStream
                 AppendToBlock(pending.Span[..take]);
                 ReadOnlyMemory<char> rest = pending[take..];
                 pending = ReadOnlyMemory<char>.Empty;
-                int end = ScanBlock(parts);
+                int end = ScanBlock(target);
                 if (end < 0)
                 {
                     pending = rest;
@@ -319,7 +475,19 @@ public sealed class A2UIResponseStream
                 }
 
                 pending = string.Concat(_buffer.AsSpan(end, _length - end), rest.Span).AsMemory();
+                if (_lossless)
+                {
+                    CloseLosslessBlock(end, parts);
+                }
+
                 EndBlock();
+                continue;
+            }
+
+            if (_lossless)
+            {
+                _text.Append(pending.Span);
+                pending = ReadLosslessText(parts, final: false);
                 continue;
             }
 
@@ -358,51 +526,435 @@ public sealed class A2UIResponseStream
             EmitText(text[..cut], parts, TextEnd.Open);
             _text.Remove(0, cut);
         }
-
-        return parts;
     }
 
     /// <summary>
-    /// Ends the answer and returns what was held back: the last text, and an error for a block that never closed.
-    /// Calling it again returns nothing.
+    /// Ends a lossless answer: returns the held text, a held block, and a block that never closed with the error
+    /// <c>The block was not closed.</c> A <c>json</c> fence whose block or closing fence never came is an ordinary code
+    /// fence, so what it holds is read again as text.
     /// </summary>
-    /// <returns>The remaining parts, in order.</returns>
-    public IReadOnlyList<A2UIResponsePart> Complete()
+    /// <param name="parts">Receives the parts.</param>
+    private void CompleteLossless(List<A2UIResponsePart> parts)
     {
-        List<A2UIResponsePart> parts = [];
-        if (_completed)
+        while (true)
         {
-            return parts;
+            if (_inBlock)
+            {
+                if (_wrapperPrefix is not null && _raw is not null)
+                {
+                    int messages = 0;
+                    foreach (A2UIResponsePart part in _blockParts)
+                    {
+                        messages += part is A2UIMessagePart ? 1 : 0;
+                    }
+
+                    _blockParts.Clear();
+                    EndBlock();
+                    _text.Append(Unwrap(messages, parts));
+                    continue;
+                }
+
+                EmitBlock(TakeBlock("The block was not closed."), parts);
+                ClearWrapper();
+                return;
+            }
+
+            if (_heldBlock is null && _text.Length == 0)
+            {
+                return;
+            }
+
+            ReadOnlyMemory<char> rest = ReadLosslessText(parts, final: true);
+            if (_inBlock)
+            {
+                Read(rest, parts);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads the text held in <see cref="_text"/> in lossless mode, returning all of it that cannot start a block and
+    /// holding back the rest: a line start that may still become an open tag or a Markdown fence line, and a held
+    /// block's possible closing fence.
+    /// </summary>
+    /// <returns>The text after an open tag when a block starts, otherwise nothing.</returns>
+    /// <param name="parts">Receives the text and blocks.</param>
+    /// <param name="final">Whether the answer has ended, so nothing may be held back.</param>
+    private ReadOnlyMemory<char> ReadLosslessText(List<A2UIResponsePart> parts, bool final)
+    {
+        string text = _text.ToString();
+        _text.Clear();
+        if (_heldBlock is { } held)
+        {
+            int fenceEnd = ClosingFenceEnd(text, final);
+            if (fenceEnd == -1)
+            {
+                _text.Append(text);
+                return ReadOnlyMemory<char>.Empty;
+            }
+
+            _heldBlock = null;
+            if (fenceEnd >= 0)
+            {
+                // The closing fence, and the whitespace before it, belong to the block; its line break is text.
+                EmitBlock(held, parts);
+                ClearWrapper();
+                text = text[fenceEnd..];
+            }
+            else if (_wrapperPrefix is not null && _raw is not null)
+            {
+                text = Unwrap(held.Messages.Count, parts) + text;
+            }
+            else
+            {
+                // The block outgrew the copy that could undo its fence, so it stays a block.
+                EmitBlock(held, parts);
+                ClearWrapper();
+            }
         }
 
-        _completed = true;
-        if (_inBlock && !_rejected)
+        int i = 0;
+        while (i < text.Length)
         {
-            if (_shape == BlockShape.Unknown)
+            if (_column < 0)
             {
-                parts.Add(new A2UIErrorPart(_wrapped ? "The answer ended inside an A2UI JSON block with nothing in it." : "The JSON is empty."));
+                int newline = text.IndexOf('\n', i);
+                if (newline < 0)
+                {
+                    break;
+                }
+
+                i = newline + 1;
+                _column = 0;
+                continue;
             }
-            else if (!_closed)
+
+            char c = text[i];
+            if (c == '\n')
             {
-                parts.Add(new A2UIErrorPart(_wrapped
-                    ? $"The answer ended inside an A2UI JSON block before its JSON was complete. Close every block with {A2UIResponseParser.CloseTag}."
-                    : "The JSON ended before it was complete."));
+                i++;
+                _column = 0;
+                continue;
             }
-            else if (_comment != CommentKind.None || (_position < _length && _buffer[_position] == '/'))
+
+            if (c == ' ' && _column < 3)
             {
-                parts.Add(new A2UIErrorPart(_wrapped
-                    ? "The answer ended inside an unfinished comment in an A2UI JSON block."
-                    : "The JSON ends with an unfinished comment."));
+                i++;
+                _column++;
+                continue;
+            }
+
+            LineStep step = LineStep.Plain;
+            int next = i;
+            if (c is '`' or '~')
+            {
+                step = ReadFenceLine(text, i, final, out next);
+            }
+            else if (c == '<' && _fenceChar == '\0')
+            {
+                next = OpenTagAt(text, i, final);
+                step = next < 0 ? LineStep.Wait : next > 0 ? LineStep.Block : LineStep.Plain;
+            }
+
+            switch (step)
+            {
+                case LineStep.Wait:
+                    EmitLosslessText(text.AsSpan(0, i), parts);
+                    _text.Append(text, i, text.Length - i);
+                    return ReadOnlyMemory<char>.Empty;
+                case LineStep.Fence:
+                    i = next;
+                    _column = 0;
+                    break;
+                case LineStep.Block:
+                    EmitLosslessText(text.AsSpan(0, i), parts);
+                    _inBlock = true;
+                    return text.AsMemory(next);
+                default:
+                    _column = -1;
+                    break;
             }
         }
 
-        if (_text.Length > 0)
+        EmitLosslessText(text, parts);
+        return ReadOnlyMemory<char>.Empty;
+    }
+
+    /// <summary>
+    /// Reads a line that starts, after at most three spaces, with a backtick or a tilde: a Markdown fence line that
+    /// opens or closes a code fence, or a <c>json</c> fence line that wraps a block. Opens or closes the code fence, or
+    /// records the wrapper, as the line says.
+    /// </summary>
+    /// <returns>What the line is.</returns>
+    /// <param name="text">The text.</param>
+    /// <param name="start">Where the line's first backtick or tilde is.</param>
+    /// <param name="final">Whether the answer has ended, so the line cannot grow.</param>
+    /// <param name="next">
+    /// Set to where reading goes on: after the fence line for <see cref="LineStep.Fence"/>, after the open tag for
+    /// <see cref="LineStep.Block"/>.
+    /// </param>
+    private LineStep ReadFenceLine(string text, int start, bool final, out int next)
+    {
+        char c = text[start];
+        int run = start;
+        while (run < text.Length && text[run] == c)
         {
-            EmitText(_text.ToString(), parts, TextEnd.Answer);
-            _text.Clear();
+            run++;
         }
 
-        return parts;
+        next = run;
+        int count = run - start;
+        if (run == text.Length && !final)
+        {
+            return LineStep.Wait;
+        }
+
+        if (count < 3)
+        {
+            return LineStep.Plain;
+        }
+
+        int newline = text.IndexOf('\n', run);
+        ReadOnlySpan<char> info = text.AsSpan(run, (newline < 0 ? text.Length : newline) - run);
+        if (_fenceChar != '\0')
+        {
+            if (c != _fenceChar || count < _fenceLength || !info.IsWhiteSpace())
+            {
+                return LineStep.Plain;
+            }
+
+            if (newline < 0 && !final)
+            {
+                return LineStep.Wait;
+            }
+
+            _fenceChar = '\0';
+            next = newline < 0 ? text.Length : newline + 1;
+            return LineStep.Fence;
+        }
+
+        // A backtick fence's info string has no backtick; with one, the line is inline code.
+        if (c == '`' && info.Contains('`'))
+        {
+            return LineStep.Plain;
+        }
+
+        if (newline < 0)
+        {
+            return final ? LineStep.Plain : LineStep.Wait;
+        }
+
+        if (info.Trim().Equals("json", StringComparison.OrdinalIgnoreCase))
+        {
+            int tag = newline + 1;
+            while (tag < text.Length && char.IsWhiteSpace(text[tag]))
+            {
+                tag++;
+            }
+
+            if (tag == text.Length && !final)
+            {
+                return LineStep.Wait;
+            }
+
+            int close = tag < text.Length ? OpenTagAt(text, tag, final) : 0;
+            if (close < 0)
+            {
+                return LineStep.Wait;
+            }
+
+            if (close > 0)
+            {
+                _wrapperChar = c;
+                _wrapperLength = count;
+                _wrapperPrefix = text[start..close];
+                _raw = new StringBuilder();
+                next = close;
+                return LineStep.Block;
+            }
+        }
+
+        _fenceChar = c;
+        _fenceLength = count;
+        next = newline + 1;
+        return LineStep.Fence;
+    }
+
+    /// <summary>
+    /// Returns where an open tag that starts at a position ends.
+    /// </summary>
+    /// <returns>
+    /// The index after its <c>&gt;</c>; 0 when no open tag starts there; -1 when the text ends before that can be told
+    /// and <paramref name="final"/> is false.
+    /// </returns>
+    /// <param name="text">The text.</param>
+    /// <param name="start">The position.</param>
+    /// <param name="final">Whether the answer has ended, so a partial tag is not a tag.</param>
+    private static int OpenTagAt(string text, int start, bool final)
+    {
+        int compare = Math.Min(text.Length - start, OpenTagStart.Length);
+        if (!OpenTagStart.AsSpan(0, compare).Equals(text.AsSpan(start, compare), StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        int end = compare < OpenTagStart.Length ? -1 : OpenTagEnd(text, start);
+        return end < 0 && final ? 0 : end;
+    }
+
+    /// <summary>
+    /// Returns where the fence that closes the held block's <c>json</c> fence ends, after the whitespace that follows
+    /// the close tag: past its fence characters and the spaces and tabs after them, before its line break.
+    /// </summary>
+    /// <returns>
+    /// That index; -1 when the text ends before it can be told and <paramref name="final"/> is false; -2 when no
+    /// closing fence follows.
+    /// </returns>
+    /// <param name="text">The text after the close tag.</param>
+    /// <param name="final">Whether the answer has ended.</param>
+    private int ClosingFenceEnd(string text, bool final)
+    {
+        int start = 0;
+        while (start < text.Length && char.IsWhiteSpace(text[start]))
+        {
+            start++;
+        }
+
+        int run = start;
+        while (run < text.Length && text[run] == _wrapperChar)
+        {
+            run++;
+        }
+
+        if (run == text.Length && !final)
+        {
+            return -1;
+        }
+
+        if (run - start < _wrapperLength)
+        {
+            return -2;
+        }
+
+        int end = run;
+        while (end < text.Length && text[end] is ' ' or '\t')
+        {
+            end++;
+        }
+
+        if (end == text.Length)
+        {
+            return final ? end : -1;
+        }
+
+        return text[end] is '\n' or '\r' ? end : -2;
+    }
+
+    /// <summary>
+    /// Undoes a <c>json</c> fence that turned out not to wrap a block: returns its fence line as text, opens it as an
+    /// ordinary code fence, and forgets the block and its messages.
+    /// </summary>
+    /// <returns>The rest of the wrapper and the block as written, to be read again as text inside the fence.</returns>
+    /// <param name="messages">How many of the block's messages were counted toward the answer's limit.</param>
+    /// <param name="parts">Receives the fence line.</param>
+    private string Unwrap(int messages, List<A2UIResponsePart> parts)
+    {
+        // Callers check that the wrapper can still be undone; the fallbacks only keep the compiler content.
+        string prefix = _wrapperPrefix ?? string.Empty;
+        string raw = _raw?.ToString() ?? string.Empty;
+        int lineEnd = prefix.IndexOf('\n') + 1;
+        EmitLosslessText(prefix.AsSpan(0, lineEnd), parts);
+        _messages -= messages;
+        _fenceChar = _wrapperChar;
+        _fenceLength = _wrapperLength;
+        _column = 0;
+        ClearWrapper();
+        return string.Concat(prefix.AsSpan(lineEnd), raw);
+    }
+
+    /// <summary>
+    /// Returns a closed block in lossless mode, or holds it while a closing fence for its <c>json</c> fence may follow.
+    /// </summary>
+    /// <param name="end">Where the text after the close tag starts in <see cref="_buffer"/>.</param>
+    /// <param name="parts">Receives the block.</param>
+    private void CloseLosslessBlock(int end, List<A2UIResponsePart> parts)
+    {
+        // The copy took the text after the close tag too, which is the end of the buffer.
+        if (_raw is not null)
+        {
+            _raw.Length -= _length - end;
+        }
+
+        A2UIBlockPart block = TakeBlock(null);
+        if (_wrapperChar == '\0')
+        {
+            EmitBlock(block, parts);
+            return;
+        }
+
+        _heldBlock = block;
+    }
+
+    /// <summary>
+    /// Makes the open block's part from the messages and errors held for it, and forgets them.
+    /// </summary>
+    /// <returns>The part, with the next index and the text returned so far as its offset.</returns>
+    /// <param name="error">The block's error, or null to use its first held error, if any.</param>
+    private A2UIBlockPart TakeBlock(string? error)
+    {
+        List<JsonObject> messages = [];
+        foreach (A2UIResponsePart part in _blockParts)
+        {
+            if (part is A2UIMessagePart message)
+            {
+                messages.Add(message.Message);
+            }
+            else if (part is A2UIErrorPart failure)
+            {
+                error ??= failure.Error;
+            }
+        }
+
+        _blockParts.Clear();
+        return new A2UIBlockPart(_blocks, _textLength, messages, error);
+    }
+
+    /// <summary>
+    /// Returns a block in lossless mode.
+    /// </summary>
+    /// <param name="block">The block, made by <see cref="TakeBlock"/> with no text or block returned since.</param>
+    /// <param name="parts">Receives the block.</param>
+    private void EmitBlock(A2UIBlockPart block, List<A2UIResponsePart> parts)
+    {
+        parts.Add(block);
+        _blocks++;
+    }
+
+    /// <summary>
+    /// Returns text in lossless mode, exactly as written.
+    /// </summary>
+    /// <param name="text">The text; nothing is returned when it is empty.</param>
+    /// <param name="parts">Receives the text.</param>
+    private void EmitLosslessText(ReadOnlySpan<char> text, List<A2UIResponsePart> parts)
+    {
+        if (text.IsEmpty)
+        {
+            return;
+        }
+
+        parts.Add(new A2UITextPart(text.ToString()));
+        _textLength += text.Length;
+    }
+
+    /// <summary>
+    /// Forgets the <c>json</c> fence of the open or held block.
+    /// </summary>
+    private void ClearWrapper()
+    {
+        _wrapperChar = '\0';
+        _wrapperLength = 0;
+        _wrapperPrefix = null;
+        _raw = null;
     }
 
     /// <summary>
@@ -601,6 +1153,21 @@ public sealed class A2UIResponseStream
     /// <param name="text">The text.</param>
     private void AppendToBlock(ReadOnlySpan<char> text)
     {
+        if (_raw is not null)
+        {
+            // The copy grows past the block limit only once the block was rejected, since until then a block is fed no
+            // further than its limit. Its fence is then kept as a wrapper rather than the copy grown without end.
+            if (_raw.Length + text.Length > _options.MaxBlockLength)
+            {
+                _raw = null;
+                _wrapperPrefix = null;
+            }
+            else
+            {
+                _raw.Append(text);
+            }
+        }
+
         _blockLength += text.Length;
         if (_length + text.Length > _buffer.Length)
         {
@@ -1098,6 +1665,9 @@ public sealed class A2UIResponseStream
         _rejected = false;
         _atSegmentStart = true;
         _afterBlock = true;
+
+        // In lossless mode the rest of the close tag's line is plain text.
+        _column = -1;
     }
 
     /// <summary>

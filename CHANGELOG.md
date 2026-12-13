@@ -7,6 +7,15 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Agent
+
+- **Lossless reading.** `A2UIResponseParserOptions.Lossless` makes `A2UIResponseStream` and
+  `A2UIResponseParser.Parse` keep the answer's text exactly as written and return each block whole,
+  once it closes, as an `A2UIBlockPart` with its index, its UTF-16 offset into the text, its
+  messages and an error if part of it failed. A block opens only at a tag that begins a line,
+  outside Markdown code fences; a `json` fence around a block belongs to the block. Off by default,
+  so reading is unchanged.
+
 ## 1.0.0 (2026-12-12)
 
 The first stable release. It follows A2UI v1.0 and its basic catalog as the specification stands

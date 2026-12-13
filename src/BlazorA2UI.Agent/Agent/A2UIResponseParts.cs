@@ -25,6 +25,24 @@ public sealed record A2UIMessagePart(JsonObject Message) : A2UIResponsePart;
 public sealed record A2UIErrorPart(string Error) : A2UIResponsePart;
 
 /// <summary>
+/// A whole A2UI JSON block, returned only when <see cref="A2UIResponseParserOptions.Lossless"/> is on and only once the
+/// block has closed.
+/// </summary>
+/// <param name="Index">The block's place among the answer's blocks, counted from 0.</param>
+/// <param name="Offset">
+/// How many UTF-16 code units of text were returned before the block, so the block belongs at that point of the text.
+/// </param>
+/// <param name="Messages">
+/// The block's messages, in order. Their envelopes have been checked; their content has not. When
+/// <paramref name="Error"/> is set, these are only the messages read before the failure.
+/// </param>
+/// <param name="Error">
+/// What went wrong, or null when the whole block was read. A block with an error should be dropped, since later
+/// messages may depend on the one that failed.
+/// </param>
+public sealed record A2UIBlockPart(int Index, int Offset, IReadOnlyList<JsonObject> Messages, string? Error) : A2UIResponsePart;
+
+/// <summary>
 /// Options for <see cref="A2UIResponseParser"/> and <see cref="A2UIResponseStream"/>.
 /// </summary>
 public sealed class A2UIResponseParserOptions
@@ -45,4 +63,28 @@ public sealed class A2UIResponseParserOptions
     /// Gets the most messages one answer may hold. The default is 1,000.
     /// </summary>
     public int MaxMessages { get; init; } = 1_000;
+
+    /// <summary>
+    /// Gets whether the answer is read losslessly: its text is returned exactly as written, every whitespace character
+    /// included, and each block as one <see cref="A2UIBlockPart"/> once it closes, with its offset into that text.
+    /// Only <see cref="A2UITextPart"/> and <see cref="A2UIBlockPart"/> are returned. The default is false, which reads
+    /// the answer forgivingly into <see cref="A2UITextPart"/>, <see cref="A2UIMessagePart"/> and
+    /// <see cref="A2UIErrorPart"/>. <see cref="A2UIResponseParser.ParseJson"/> ignores it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A block opens only at an open tag that begins a line, after at most three spaces, or that follows a Markdown
+    /// fence line whose info string is <c>json</c> with only whitespace between them. An open tag anywhere else, and
+    /// anything inside another Markdown code fence, is text.
+    /// </para>
+    /// <para>
+    /// A <c>json</c> fence wraps a block when only whitespace joins it to the open tag and the close tag to a closing
+    /// fence. The two fence lines and that whitespace then belong to the block, not the text. When no closing fence
+    /// follows the close tag, the <c>json</c> fence is an ordinary code fence and the block in it is text.
+    /// </para>
+    /// <para>
+    /// A block still open when the answer ends is returned with the error <c>The block was not closed.</c>
+    /// </para>
+    /// </remarks>
+    public bool Lossless { get; init; }
 }

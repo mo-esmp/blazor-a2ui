@@ -368,6 +368,55 @@ Handle(stream.Complete());
   mistakes on the agent side; the renderer checks everything again either way.
 - **Tool calls.** For a model that returns UI as a tool call's JSON arguments, use
   `A2UIResponseParser.ParseJson`.
+- **Lossless reading.** Set `Lossless = true` on `A2UIResponseParserOptions` to keep the answer's
+  text exactly as written, every whitespace character included, and to place each block in it.
+  Only `A2UITextPart` and `A2UIBlockPart` are returned. A block comes back whole, once its close
+  tag arrives, as an `A2UIBlockPart` with its `Index` (from 0), its `Offset` (how many UTF-16 code
+  units of text came before it, so it can be drawn between two pieces of Markdown), its `Messages`
+  and an `Error` that is null unless part of the block failed; then `Messages` holds only what was
+  read before the failure, and the block should be dropped. A block still open when the answer ends
+  has the error `The block was not closed.` The text is the answer with the blocks taken out:
+  - A block opens only at an open tag that begins a line, after at most three spaces, so a tag
+    mentioned mid-sentence, in inline code or right after another block's close tag is text.
+  - Inside a Markdown code fence (backticks or tildes, with any info string) everything is text,
+    tags included, until the fence closes.
+  - A fence whose info string is `json` wraps a block when only whitespace joins its fence line to
+    the open tag and the close tag to a closing fence. The two fence lines, and the whitespace
+    joining them to the tags, belong to the block and are not part of the text: the answer below
+    reads as the text `"Intro\n\nBye"` with the block at offset 6. When no closing fence follows the
+    close tag, the `json` fence is an ordinary code fence and the block in it is text.
+
+    ````text
+    Intro
+    ```json
+    <a2ui-json>[…]</a2ui-json>
+    ```
+    Bye
+    ````
+
+  ```csharp
+  A2UIResponseStream stream = new(new A2UIResponseParserOptions { Lossless = true });
+  StringBuilder text = new();
+  await foreach (string chunk in model.StreamAsync(systemPrompt, question))
+  {
+      Handle(stream.Append(chunk));
+  }
+
+  Handle(stream.Complete());
+
+  void Handle(IReadOnlyList<A2UIResponsePart> parts)
+  {
+      foreach (A2UIResponsePart part in parts)
+      {
+          switch (part)
+          {
+              case A2UITextPart piece: text.Append(piece.Text); break;
+              case A2UIBlockPart { Error: null } block: Place(block.Offset, block.Messages); break;
+              case A2UIBlockPart failed: Log(failed.Error); break; // drop the block
+          }
+      }
+  }
+  ```
 - **Agent-only functions** are left out of the prompt's catalogs, since UI the model writes may never
   call them.
 
