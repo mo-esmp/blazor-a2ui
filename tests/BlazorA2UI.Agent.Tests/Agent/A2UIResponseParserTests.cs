@@ -49,6 +49,7 @@ public sealed class A2UIResponseParserTests
         "<a2ui-json>/* a \"} ** */[// first }\n{\"deleteSurface\": /* \"{ */ {\"surfaceId\":\"m\"}}, /**/]</a2ui-json>end",
         $"<a2ui-json>[{Create},{ChoiceStart}}}]</a2ui-json>after",
         $"<a2ui-json>[{ChoiceStart}}}]}}}}]\n</a2ui-json>after",
+        $"<a2ui-json>{ChoiceStart}}}}}]</a2ui-json>after",
         $"<a2ui-json>[{ChoiceStart.Replace("}]}", "}}", StringComparison.Ordinal)}]}}}},{Create}]</a2ui-json>after",
     };
 
@@ -530,6 +531,63 @@ public sealed class A2UIResponseParserTests
 
         // Assert
         Describe(parts).ShouldBe([$"M:{Create}", $"M:{Choice}", "T:after"]);
+    }
+
+    /// <summary>
+    /// Proves that the endings from the test run, written out as the models wrote them, read as the intended message:
+    /// <c>}]}}]</c> where <c>}]}]}}]</c> belongs, missing the components' <c>]</c> and the message's <c>}</c>, and the
+    /// same ending followed by stray closers.
+    /// </summary>
+    /// <param name="block">The block as the model wrote it.</param>
+    [Theory]
+    [InlineData("""[{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"}]}}]""")]
+    [InlineData("""[{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"}]}}]}}]""")]
+    public void Parse_LostClosersFromTheRun_ReadsTheIntendedMessage(string block)
+    {
+        // Arrange
+        string answer = $"<a2ui-json>{block}</a2ui-json>after";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.Parse(answer);
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Choice}", "T:after"]);
+    }
+
+    /// <summary>
+    /// Proves that a block holding one message object, not an array, gets its lost closers put back, and that stray
+    /// closers after its JSON are skipped.
+    /// </summary>
+    /// <param name="ending">What the model wrote after the last component, in place of <c>]}}</c>.</param>
+    [Theory]
+    [InlineData("}}")]
+    [InlineData("}}}]")]
+    public void Parse_ObjectBlockLostClosers_ReadsTheIntendedMessage(string ending)
+    {
+        // Arrange
+        string answer = $"<a2ui-json>{ChoiceStart}{ending}</a2ui-json>after";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.Parse(answer);
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Choice}", "T:after"]);
+    }
+
+    /// <summary>
+    /// Proves that untagged JSON holding one message object whose closers were lost is repaired as a block is.
+    /// </summary>
+    [Fact]
+    public void ParseJson_ObjectLostClosers_ReadsTheIntendedMessage()
+    {
+        // Arrange
+        string json = $"{ChoiceStart}}}}}";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.ParseJson(json, new A2UIResponseParserOptions());
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Choice}"]);
     }
 
     /// <summary>

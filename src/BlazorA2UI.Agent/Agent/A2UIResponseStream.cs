@@ -134,10 +134,10 @@ public sealed class A2UIResponseStream
     private bool _closed;
 
     /// <summary>
-    /// The closers the scan put back in the message being read, each at its offset from <see cref="_itemStart"/>, for
-    /// <see cref="EmitMessage"/> to insert. The buffer itself keeps what the model wrote.
+    /// The closers the scan put back in the message being read, each a run of one closer at its offset from
+    /// <see cref="_itemStart"/>, for <see cref="EmitMessage"/> to insert. The buffer itself keeps what the model wrote.
     /// </summary>
-    private readonly List<(int Offset, string Closers)> _repairs = [];
+    private readonly List<(int Offset, char Closer, int Count)> _repairs = [];
 
     /// <summary>
     /// Whether the open block had closers put back, so stray closers after its JSON are skipped.
@@ -1926,13 +1926,8 @@ public sealed class A2UIResponseStream
             return false;
         }
 
-        StringBuilder closers = new(_depth - level - 1);
-        for (int i = _depth - 1; i > level; i--)
-        {
-            closers.Append(_openers[i] == '[' ? ']' : '}');
-        }
-
-        _repairs.Add((_position - _itemStart, closers.ToString()));
+        // The search stops at the nearest opener of the closer's kind, so every bracket in between is the other kind.
+        _repairs.Add((_position - _itemStart, opener == '{' ? ']' : '}', _depth - level - 1));
         _repaired = true;
         if (_shape == BlockShape.Array && level == 0)
         {
@@ -1964,9 +1959,9 @@ public sealed class A2UIResponseStream
 
         StringBuilder json = new(end - start + 8);
         int at = start;
-        foreach ((int offset, string closers) in _repairs)
+        foreach ((int offset, char closer, int count) in _repairs)
         {
-            json.Append(_buffer, at, start + offset - at).Append(closers);
+            json.Append(_buffer, at, start + offset - at).Append(closer, count);
             at = start + offset;
         }
 
