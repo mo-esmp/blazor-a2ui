@@ -20,6 +20,16 @@ public sealed class A2UIResponseParserTests
     private const string Update = """{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Text","text":"Hi"}]}}""";
 
     /// <summary>
+    /// An updateComponents message up to the end of its one component, whose options are a list of objects.
+    /// </summary>
+    private const string ChoiceStart = """{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"}]}""";
+
+    /// <summary>
+    /// The whole message <see cref="ChoiceStart"/> begins.
+    /// </summary>
+    private const string Choice = ChoiceStart + "]}}";
+
+    /// <summary>
     /// Answers that every way of chunking must read the same, for <see cref="Append_AnyChunking_ReadsLikeWholeAnswer"/>.
     /// </summary>
     public static TheoryData<string> Answers => new()
@@ -37,6 +47,9 @@ public sealed class A2UIResponseParserTests
         $"Before\n```\n<a2ui-json>[{Create}]</a2ui-json>\n```\nUse `x`.\n``",
         "<a2ui-json>[{\u201Cversion\u201D:\u201C1.0\u201D,\u201CdeleteSurface\u201D:{\u201CsurfaceId\u201D:\u201Ccost } </a2ui-json>\u201D}}]</a2ui-json>after",
         "<a2ui-json>/* a \"} ** */[// first }\n{\"deleteSurface\": /* \"{ */ {\"surfaceId\":\"m\"}}, /**/]</a2ui-json>end",
+        $"<a2ui-json>[{Create},{ChoiceStart}}}]</a2ui-json>after",
+        $"<a2ui-json>[{ChoiceStart}}}]}}}}]\n</a2ui-json>after",
+        $"<a2ui-json>[{ChoiceStart.Replace("}]}", "}}", StringComparison.Ordinal)}]}}}},{Create}]</a2ui-json>after",
     };
 
     /// <summary>
@@ -483,7 +496,8 @@ public sealed class A2UIResponseParserTests
     [InlineData("[,]", "An A2UI JSON block has a comma where a message should be.")]
     [InlineData("""[{"deleteSurface":{"surfaceId":"m"}},,]""", "An A2UI JSON block has a comma where a message should be.")]
     [InlineData("[}", "The JSON in the A2UI JSON block has a '}' that does not match the bracket it closes.")]
-    [InlineData("""[{"deleteSurface":{"surfaceId":"m"]]""", "The JSON in the A2UI JSON block has a ']' that does not match the bracket it closes.")]
+    [InlineData("""[{"deleteSurface":{"surfaceId":"m"}}}]""", "The JSON in the A2UI JSON block has a '}' that does not match the bracket it closes.")]
+    [InlineData("""[{"deleteSurface":{"surfaceId":"m"}}]}""", "The A2UI JSON block has text after its JSON.")]
     public void Parse_BrokenBlock_ReportsErrorAndKeepsText(string block, string error)
     {
         // Arrange
@@ -495,6 +509,60 @@ public sealed class A2UIResponseParserTests
         // Assert
         parts.Last().ShouldBe(new A2UITextPart("after"));
         parts.OfType<A2UIErrorPart>().Single().Error.ShouldStartWith(error);
+    }
+
+    /// <summary>
+    /// Proves that a block whose JSON lost closers at its end, after its last component arrived whole, reads as the
+    /// message it was meant to be: the endings models write, with the closers missing and with stray ones after them.
+    /// </summary>
+    /// <param name="ending">What the model wrote after the last component, in place of <c>]}}]</c>.</param>
+    [Theory]
+    [InlineData("}]")]
+    [InlineData("}]}}]")]
+    [InlineData("}]}")]
+    public void Parse_LostClosersAtTheEnd_ReadsTheIntendedMessage(string ending)
+    {
+        // Arrange
+        string answer = $"<a2ui-json>[{Create},{ChoiceStart}{ending}</a2ui-json>after";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.Parse(answer);
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Create}", $"M:{Choice}", "T:after"]);
+    }
+
+    /// <summary>
+    /// Proves that a closer lost inside one message is put back there, and the next message reads as written.
+    /// </summary>
+    [Fact]
+    public void Parse_LostCloserInsideAMessage_ReadsTheNextAsWritten()
+    {
+        // Arrange
+        string lost = ChoiceStart.Replace("}]}", "}}", StringComparison.Ordinal) + "]}}";
+        string answer = $"<a2ui-json>[{lost},{Create}]</a2ui-json>after";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.Parse(answer);
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Choice}", $"M:{Create}", "T:after"]);
+    }
+
+    /// <summary>
+    /// Proves that untagged JSON whose closers were lost at its end is repaired as a block is.
+    /// </summary>
+    [Fact]
+    public void ParseJson_LostClosersAtTheEnd_ReadsTheIntendedMessage()
+    {
+        // Arrange
+        string json = $"[{ChoiceStart}}}]";
+
+        // Act
+        IReadOnlyList<A2UIResponsePart> parts = A2UIResponseParser.ParseJson(json, new A2UIResponseParserOptions());
+
+        // Assert
+        Describe(parts).ShouldBe([$"M:{Choice}"]);
     }
 
     /// <summary>

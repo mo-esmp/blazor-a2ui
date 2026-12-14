@@ -7,6 +7,15 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Agent
+
+- The response parsers put back closers a model lost. When a `}` or `]` does not match the
+  innermost open bracket but matches one further out, the brackets in between close, and once a
+  repaired block's JSON has closed, stray closers before its close tag are skipped. Models write
+  `}]` after the last component of a block where `}]}}]` belongs, most often when that
+  component holds a list of objects; such a block used to be refused whole. A closer that matches
+  no open bracket is still refused, and every repaired message is checked as before.
+
 ## 1.1.1 (2026-12-14)
 
 A patch release: the prompt now tells the model the component id rule, with no public API change.
