@@ -77,6 +77,39 @@ public sealed partial class A2UIPromptBuilderTests
     }
 
     /// <summary>
+    /// Proves that the rules state the component id rule the parser enforces when the model may write components.
+    /// </summary>
+    [Fact]
+    public void Rules_UpdateComponentsAllowed_StateComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]);
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldContain("Each component id MUST be letters, digits and underscores, starting with a letter or an underscore");
+        rules.ShouldContain("\"card_1\", not \"card-1\"");
+    }
+
+    /// <summary>
+    /// Proves that the rules leave the component id rule out when the model may not write components.
+    /// </summary>
+    [Fact]
+    public void Rules_UpdateComponentsNotAllowed_OmitComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = A2UIAgentMessages.CallRendererFunction };
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldNotContain("component id");
+    }
+
+    /// <summary>
     /// Proves that every message is in the schema when all are allowed.
     /// </summary>
     [Fact]
