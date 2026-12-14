@@ -7,11 +7,17 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+## 1.1.1 (2026-12-14)
+
+A patch release: the prompt now tells the model the component id rule, with no public API change.
+Update with `dotnet add package BlazorA2UI` (and the same for the other three packages).
+
 ### BlazorA2UI.Agent
 
-- When `updateComponents` is allowed, the prompt's rules say that a component id is letters, digits
-  and underscores, starting with a letter or an underscore, the rule the parser already enforces. A
-  model that wrote ids such as `card-1` had its whole block refused without having been told why.
+- When `createSurface` or `updateComponents` is allowed, the prompt's rules say that a component id
+  must be a Unicode identifier (UAX #31): a letter or an underscore, then letters, digits or
+  underscores, the rule the parser already enforces. A model that wrote ids such as `card-1` had
+  its whole block refused without having been told why.
 
 ## 1.1.0 (2026-12-14)
 
