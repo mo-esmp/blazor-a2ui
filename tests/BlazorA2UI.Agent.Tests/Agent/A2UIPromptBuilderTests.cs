@@ -89,15 +89,31 @@ public sealed partial class A2UIPromptBuilderTests
         string rules = builder.Rules;
 
         // Assert
-        rules.ShouldContain("Each component id MUST be letters, digits and underscores, starting with a letter or an underscore");
+        rules.ShouldContain("Each component id MUST be a Unicode identifier (UAX #31)");
         rules.ShouldContain("\"card_1\", not \"card-1\"");
     }
 
     /// <summary>
-    /// Proves that the rules leave the component id rule out when the model may not write components.
+    /// Proves that the rules state the component id rule when the model may only create surfaces, since createSurface can carry components.
     /// </summary>
     [Fact]
-    public void Rules_UpdateComponentsNotAllowed_OmitComponentIdRule()
+    public void Rules_OnlyCreateSurfaceAllowed_StateComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = A2UIAgentMessages.CreateSurface };
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldContain("Each component id MUST be a Unicode identifier (UAX #31)");
+    }
+
+    /// <summary>
+    /// Proves that the rules leave the component id rule out when the model may write neither createSurface nor updateComponents.
+    /// </summary>
+    [Fact]
+    public void Rules_NoComponentMessagesAllowed_OmitComponentIdRule()
     {
         // Arrange
         A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = A2UIAgentMessages.CallRendererFunction };

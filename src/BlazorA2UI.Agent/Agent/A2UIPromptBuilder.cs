@@ -170,11 +170,12 @@ public sealed class A2UIPromptBuilder
             """;
 
         // The parser refuses a component whose id is not a UAX #31 identifier; the common types schema does not say so.
-        if ((allowed & A2UIAgentMessages.UpdateComponents) != 0)
+        // Both createSurface and updateComponents can carry components.
+        if ((allowed & (A2UIAgentMessages.CreateSurface | A2UIAgentMessages.UpdateComponents)) != 0)
         {
             rules += """
 
-                - Each component id MUST be letters, digits and underscores, starting with a letter or an underscore: "card_1", not "card-1". A hyphen or a space makes the block invalid.
+                - Each component id MUST be a Unicode identifier (UAX #31): a letter or an underscore, then letters, digits or underscores. Write "card_1", not "card-1". A hyphen or a space makes the block invalid.
                 """;
         }
 
