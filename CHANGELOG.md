@@ -7,14 +7,22 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+## 1.1.2 (2026-12-14)
+
+A patch release: the response parsers now read a block whose JSON lost closers at its end, with no
+public API change. Update with `dotnet add package BlazorA2UI` (and the same for the other three
+packages).
+
 ### BlazorA2UI.Agent
 
 - The response parsers put back closers a model lost. When a `}` or `]` does not match the
   innermost open bracket but matches one further out, the brackets in between close, and once a
-  repaired block's JSON has closed, stray closers before its close tag are skipped. Models write
-  `}]` after the last component of a block where `}]}}]` belongs, most often when that
-  component holds a list of objects; such a block used to be refused whole. A closer that matches
-  no open bracket is still refused, and every repaired message is checked as before.
+  repaired block's JSON has closed, stray closers before its close tag are skipped. In a block
+  with its components inline, models often end the last item of the last component's list of
+  objects with `}]}}]` where `}]}]}}]` belongs, sometimes followed by stray closers; such a block
+  used to be refused whole. A closer that matches no open bracket is still refused, and every
+  repaired message is checked as before. A lossless block's `Source` still holds the text as the
+  model wrote it.
 
 ## 1.1.1 (2026-12-14)
 
