@@ -134,6 +134,17 @@ public sealed class A2UIResponseStream
     private bool _closed;
 
     /// <summary>
+    /// The closers the scan put back in the message being read, each a run of one closer at its offset from
+    /// <see cref="_itemStart"/>, for <see cref="EmitMessage"/> to insert. The buffer itself keeps what the model wrote.
+    /// </summary>
+    private readonly List<(int Offset, char Closer, int Count)> _repairs = [];
+
+    /// <summary>
+    /// Whether the open block had closers put back, so stray closers after its JSON are skipped.
+    /// </summary>
+    private bool _repaired;
+
+    /// <summary>
     /// Whether the open block was rejected, so the rest of it is skipped.
     /// </summary>
     private bool _rejected;
@@ -1610,6 +1621,13 @@ public sealed class A2UIResponseStream
 
             if (_closed)
             {
+                // A model that lost closers at the end of a block often writes a few more after it.
+                if (_repaired && c is '}' or ']')
+                {
+                    _position++;
+                    continue;
+                }
+
                 if (!char.IsWhiteSpace(c) && c != '`')
                 {
                     Reject(parts, "The A2UI JSON block has text after its JSON. Put only a JSON array of messages in a block.");
@@ -1829,9 +1847,15 @@ public sealed class A2UIResponseStream
                 _openers[_depth - 1] = c;
                 break;
             case '}' or ']':
-                if (c != (_openers[_depth - 1] == '[' ? ']' : '}'))
+                char opener = c == '}' ? '{' : '[';
+                if (_openers[_depth - 1] != opener && !CloseLostBrackets(opener, parts))
                 {
                     Reject(parts, $"The JSON in the A2UI JSON block has a '{c}' that does not match the bracket it closes.");
+                    return;
+                }
+
+                if (_rejected)
+                {
                     return;
                 }
 
@@ -1880,6 +1904,71 @@ public sealed class A2UIResponseStream
     }
 
     /// <summary>
+    /// Puts back the closers a model lost before a closer that does not match the innermost open bracket, when an
+    /// open bracket further out is the closer's own: the brackets in between close, as a reader of HTML closes the
+    /// elements a writer forgot. Models drop them at the deep end of a block, writing <c>}]</c> after the last
+    /// component where <c>}]}}]</c> belongs. Where the block's array is the bracket closed, the message closes too.
+    /// The repaired message is parsed and checked as any other, so a repair never lets an invalid message through.
+    /// </summary>
+    /// <returns>False when no open bracket matches the closer, which leaves the block to be rejected.</returns>
+    /// <param name="opener">The bracket the closer at the scan position closes.</param>
+    /// <param name="parts">Receives the message the repair closes, or an error.</param>
+    private bool CloseLostBrackets(char opener, List<A2UIResponsePart> parts)
+    {
+        int level = _depth - 2;
+        while (level >= 0 && _openers[level] != opener)
+        {
+            level--;
+        }
+
+        if (level < 0)
+        {
+            return false;
+        }
+
+        // The search stops at the nearest opener of the closer's kind, so every bracket in between is the other kind.
+        _repairs.Add((_position - _itemStart, opener == '{' ? ']' : '}', _depth - level - 1));
+        _repaired = true;
+        if (_shape == BlockShape.Array && level == 0)
+        {
+            _depth = 1;
+            if (EmitMessage(_itemStart, _position, parts))
+            {
+                _needComma = true;
+            }
+
+            return true;
+        }
+
+        _depth = level + 1;
+        return true;
+    }
+
+    /// <summary>
+    /// The message's JSON as the model wrote it, with the closers <see cref="CloseLostBrackets"/> put back.
+    /// </summary>
+    /// <returns>The JSON to parse.</returns>
+    /// <param name="start">Where the message's JSON starts in <see cref="_buffer"/>.</param>
+    /// <param name="end">Where it ends.</param>
+    private string Repaired(int start, int end)
+    {
+        if (_repairs.Count == 0)
+        {
+            return new string(_buffer, start, end - start);
+        }
+
+        StringBuilder json = new(end - start + 8);
+        int at = start;
+        foreach ((int offset, char closer, int count) in _repairs)
+        {
+            json.Append(_buffer, at, start + offset - at).Append(closer, count);
+            at = start + offset;
+        }
+
+        return json.Append(_buffer, at, end - at).ToString();
+    }
+
+    /// <summary>
     /// Reads one message from the block and returns it, or rejects the block.
     /// </summary>
     /// <returns>False when the block was rejected.</returns>
@@ -1895,7 +1984,9 @@ public sealed class A2UIResponseStream
             return false;
         }
 
-        if (!LenientJson.TryParse(new string(_buffer, start, end - start), out JsonNode? node, out string? error))
+        string json = Repaired(start, end);
+        _repairs.Clear();
+        if (!LenientJson.TryParse(json, out JsonNode? node, out string? error))
         {
             Reject(parts, $"A2UI message {number} is not valid JSON: {error}");
             return false;
@@ -2082,6 +2173,8 @@ public sealed class A2UIResponseStream
         _needComma = false;
         _comment = CommentKind.None;
         _closed = false;
+        _repairs.Clear();
+        _repaired = false;
         _rejected = false;
         _atSegmentStart = true;
         _afterBlock = true;

@@ -446,6 +446,44 @@ public sealed class A2UIResponseLosslessTests
     }
 
     /// <summary>
+    /// Proves that a block whose JSON lost its closers at the end reads as one whole message at every split, and that
+    /// its source is what the model wrote.
+    /// </summary>
+    [Fact]
+    public void Lossless_LostClosersAtTheEnd_ReadAtEverySplit()
+    {
+        // Arrange
+        const string Block = """<a2ui-json>[{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"}]}}]</a2ui-json>""";
+        string answer = $"Intro\n{Block}\nBye";
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, "Intro\n\nBye", "0@6:1:ok");
+        readings.ShouldAllBe(reading => reading.Sources.Single() == Block);
+    }
+
+    /// <summary>
+    /// Proves that a block holding one message object whose JSON lost closers reads as one whole message at every
+    /// split, and that its source is what the model wrote.
+    /// </summary>
+    [Fact]
+    public void Lossless_ObjectBlockLostClosers_ReadAtEverySplit()
+    {
+        // Arrange
+        const string Block = """<a2ui-json>{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"}]}}}</a2ui-json>""";
+        string answer = $"Intro\n{Block}\nBye";
+
+        // Act
+        List<Reading> readings = ReadEverySplit(answer);
+
+        // Assert
+        ShouldAllRead(readings, "Intro\n\nBye", "0@6:1:ok");
+        readings.ShouldAllBe(reading => reading.Sources.Single() == Block);
+    }
+
+    /// <summary>
     /// Proves that a fence line inside a block, before its JSON, is skipped, and that a close tag on that line ends the
     /// empty block.
     /// </summary>

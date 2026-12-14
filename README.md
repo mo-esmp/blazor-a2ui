@@ -357,7 +357,9 @@ Handle(stream.Complete());
   and on `A2UIResponseParserOptions` to allow more, such as `callRendererFunction`.
 - **Forgiving, never throwing.** The parsers accept what models commonly get wrong: tags in
   another case, Markdown fences, a single message instead of an array, trailing commas, comments,
-  raw line breaks in strings, curly quotes and a missing `version`. A close tag inside a JSON string
+  raw line breaks in strings, curly quotes, a missing `version`, and closers lost before a closer
+  that matches a bracket further out (a block ending `}]` where `}]}}]` belongs), which close the
+  brackets in between. A close tag inside a JSON string
   does not end a block. A block they cannot read becomes an `A2UIErrorPart`, written so it can be
   passed back to the model.
 - **Bounded.** A block may hold at most `MaxBlockLength` characters (1,000,000 by default) and an
