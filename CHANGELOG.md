@@ -7,17 +7,11 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
-### BlazorA2UI.Agent
+## 1.1.0 (2026-12-14)
 
-- `A2UIPromptBuilder` writes a catalog's instructions once, after the schema section, instead of
-  also inside the catalog's schema. A prompt over the basic catalog is about 3,400 characters
-  shorter; the catalog and its document are unchanged.
-
-## 1.1.0 (2026-12-13)
-
-A minor release: it adds lossless reading to the response parser and fixes bugs in the parser and
-the formatting functions, with no breaking change. Update with `dotnet add package BlazorA2UI`
-(and the same for the other three packages).
+A minor release: it adds lossless reading to the response parser, writes a catalog's instructions
+once in the prompt, and fixes bugs in the parser and the formatting functions, with no breaking
+change. Update with `dotnet add package BlazorA2UI` (and the same for the other three packages).
 
 ### BlazorA2UI.Core
 
@@ -42,6 +36,10 @@ the formatting functions, with no breaking change. Update with `dotnet add packa
   its strings to its own close tag, so a close tag inside a string no longer leaves the rest of its
   JSON in the text. A block that starts with a backtick but no Markdown fence line is an error that
   ends at its own close tag instead of swallowing the text after it.
+- `A2UIPromptBuilder` writes a catalog's instructions once, after the schema section, instead of
+  also inside the catalog's schema. A prompt over the basic catalog is about 3,400 characters
+  shorter; the catalog and its document are unchanged. A catalog with no instructions of its own
+  keeps its document's instructions in the schema.
 
 ### BlazorA2UI.Agent.AspNetCore
 
