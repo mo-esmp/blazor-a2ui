@@ -7,6 +7,12 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Agent
+
+- When `updateComponents` is allowed, the prompt's rules say that a component id is letters, digits
+  and underscores, starting with a letter or an underscore, the rule the parser already enforces. A
+  model that wrote ids such as `card-1` had its whole block refused without having been told why.
+
 ## 1.1.0 (2026-12-14)
 
 A minor release: it adds lossless reading to the response parser, writes a catalog's instructions

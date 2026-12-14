@@ -77,6 +77,55 @@ public sealed partial class A2UIPromptBuilderTests
     }
 
     /// <summary>
+    /// Proves that the rules state the component id rule the parser enforces when the model may write components.
+    /// </summary>
+    [Fact]
+    public void Rules_UpdateComponentsAllowed_StateComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]);
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldContain("Each component id MUST be a Unicode identifier (UAX #31)");
+        rules.ShouldContain("\"card_1\", not \"card-1\"");
+    }
+
+    /// <summary>
+    /// Proves that the rules state the component id rule when the model may only create surfaces, since createSurface can carry components.
+    /// </summary>
+    [Fact]
+    public void Rules_OnlyCreateSurfaceAllowed_StateComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = A2UIAgentMessages.CreateSurface };
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldContain("Each component id MUST be a Unicode identifier (UAX #31)");
+    }
+
+    /// <summary>
+    /// Proves that the rules leave the component id rule out when the model may write neither createSurface nor updateComponents.
+    /// </summary>
+    [Fact]
+    public void Rules_NoComponentMessagesAllowed_OmitComponentIdRule()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = A2UIAgentMessages.CallRendererFunction };
+
+        // Act
+        string rules = builder.Rules;
+
+        // Assert
+        rules.ShouldNotContain("component id");
+    }
+
+    /// <summary>
     /// Proves that every message is in the schema when all are allowed.
     /// </summary>
     [Fact]

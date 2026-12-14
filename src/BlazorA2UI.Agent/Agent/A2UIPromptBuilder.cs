@@ -160,7 +160,7 @@ public sealed class A2UIPromptBuilder
             }
         }
 
-        return $"""
+        string rules = $"""
             Your response can contain A2UI JSON blocks, which the client renders as a user interface. Follow these rules:
             - Wrap each A2UI JSON block in literal {A2UIResponseParser.OpenTag} and {A2UIResponseParser.CloseTag} tags. Always write both tags. Do not wrap the tags in backticks, and do not replace them with a Markdown code fence such as ```json.
             - You can write conversational text before, between and after the blocks.
@@ -168,6 +168,18 @@ public sealed class A2UIPromptBuilder
             - Use only these messages: {string.Join(", ", names)}.
             - Use only the components and functions that the catalog schemas below define.
             """;
+
+        // The parser refuses a component whose id is not a UAX #31 identifier; the common types schema does not say so.
+        // Both createSurface and updateComponents can carry components.
+        if ((allowed & (A2UIAgentMessages.CreateSurface | A2UIAgentMessages.UpdateComponents)) != 0)
+        {
+            rules += """
+
+                - Each component id MUST be a Unicode identifier (UAX #31): a letter or an underscore, then letters, digits or underscores. Write "card_1", not "card-1". A hyphen or a space makes the block invalid.
+                """;
+        }
+
+        return rules;
     }
 
     /// <summary>
