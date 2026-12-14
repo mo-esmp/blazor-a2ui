@@ -317,6 +317,29 @@ public sealed partial class A2UIPromptBuilderTests
     }
 
     /// <summary>
+    /// Proves that a catalog with no instructions of its own keeps its document's instructions in the schema.
+    /// </summary>
+    /// <param name="instructions">The catalog's own instructions: none or blank.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void Build_DocumentInstructionsWithoutCatalogInstructions_KeepsThemInSchema(string? instructions)
+    {
+        // Arrange
+        JsonObject document = new() { ["instructions"] = "Prefer cards for summaries." };
+        Catalog catalog = new("urn:a", [], [], instructions: instructions, document: document);
+        A2UIPromptBuilder builder = new([catalog]);
+
+        // Act
+        string prompt = builder.Build();
+
+        // Assert
+        Section(prompt, "Catalog Schema")!["instructions"]!.GetValue<string>().ShouldBe("Prefer cards for summaries.");
+        prompt.IndexOf("Prefer cards for summaries.", StringComparison.Ordinal).ShouldBeLessThan(prompt.IndexOf(A2UIPromptBuilder.SchemaBlockEnd, StringComparison.Ordinal));
+        prompt.ShouldNotContain("### Instructions for catalog");
+    }
+
+    /// <summary>
     /// Proves that an example is written as a block that the parser reads back into the same messages.
     /// </summary>
     [Fact]
