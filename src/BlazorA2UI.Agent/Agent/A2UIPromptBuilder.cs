@@ -81,6 +81,25 @@ public sealed class A2UIPromptBuilder
     public A2UIAgentMessages AllowedMessages { get; init; } = A2UIAgentMessages.Ui;
 
     /// <summary>
+    /// Gets a value indicating whether the prompt describes only static UI, which has no data model and no
+    /// accessibility attributes or metadata. The default is <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When set, the schemas leave out <c>dataModel</c>, <c>sendDataModel</c> and <c>metadata</c> from
+    /// <c>createSurface</c>, and <c>@accessibility</c> and <c>@metadata</c> from <c>ComponentCommon</c>. The common types
+    /// are then pruned to what is left, so <c>AccessibilityAttributes</c>, <c>Extensions</c>, and the data bindings,
+    /// dynamic values and function calls that only they reference drop out, unless a catalog's components reference
+    /// them. It suits a prompt whose <see cref="AllowedMessages"/> are <c>createSurface</c> and <c>updateComponents</c>.
+    /// </para>
+    /// <para>
+    /// Only the prompt changes. <see cref="A2UIMessageValidator"/> and the renderer still read the full schemas, so a
+    /// message that uses a property left out is still accepted.
+    /// </para>
+    /// </remarks>
+    public bool StaticOnly { get; init; }
+
+    /// <summary>
     /// Gets the few-shot examples: each is the list of messages of one A2UI JSON block. They are checked with
     /// <see cref="A2UIMessageValidator"/> against the catalogs when the prompt is built.
     /// </summary>
@@ -95,8 +114,9 @@ public sealed class A2UIPromptBuilder
     /// Writes the prompt section.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// <see cref="AllowedMessages"/> is empty, an example fails validation, or a catalog has a component that its
-    /// document does not describe, so the model could not learn it.
+    /// <see cref="AllowedMessages"/> is empty, an example fails validation, a catalog has a component that its
+    /// document does not describe, so the model could not learn it, or, with <see cref="StaticOnly"/>, a catalog
+    /// component requires or an example uses a property the setting leaves out.
     /// </exception>
     /// <returns>The text to add to the system prompt.</returns>
     public string Build()
@@ -106,9 +126,9 @@ public sealed class A2UIPromptBuilder
             throw new InvalidOperationException("The prompt needs at least one allowed message.");
         }
 
-        JsonObject agentToRenderer = SchemaDocuments.AgentToRenderer(AllowedMessages);
-        List<JsonObject> catalogDocuments = [.. _catalogs.Select(CatalogDocument)];
-        JsonObject? commonTypes = SchemaDocuments.CommonTypes([agentToRenderer, .. catalogDocuments]);
+        JsonObject agentToRenderer = SchemaDocuments.AgentToRenderer(AllowedMessages, StaticOnly);
+        List<JsonObject> catalogDocuments = [.. _catalogs.Select(c => CatalogDocument(c, StaticOnly))];
+        JsonObject? commonTypes = SchemaDocuments.CommonTypes([agentToRenderer, .. catalogDocuments], StaticOnly);
 
         StringBuilder prompt = new();
         prompt.Append(BuildRules(AllowedMessages)).Append('\n');
@@ -188,9 +208,13 @@ public sealed class A2UIPromptBuilder
     /// its own, since the prompt writes those after the schema section. A document's instructions stay in when the catalog
     /// has none, so they are not lost.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The catalog has a component its document does not describe.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The catalog has a component its document does not describe, or, with <paramref name="staticOnly"/>, a component
+    /// that requires a property a static UI leaves out.
+    /// </exception>
     /// <param name="catalog">The catalog.</param>
-    private static JsonObject CatalogDocument(Catalog catalog)
+    /// <param name="staticOnly">Whether the prompt describes only static UI.</param>
+    private static JsonObject CatalogDocument(Catalog catalog, bool staticOnly)
     {
         JsonObject document = catalog.Document?.DeepClone().AsObject() ?? new JsonObject();
         if (!string.IsNullOrWhiteSpace(catalog.Instructions))
@@ -207,6 +231,12 @@ public sealed class A2UIPromptBuilder
             {
                 throw new InvalidOperationException(
                     $"Catalog '{catalog.CatalogId}' has a component '{name}' that its document does not describe, so the prompt cannot teach it. Load the catalog from a document that describes it.");
+            }
+
+            if (staticOnly && RequiredStaticProperty(components[name], 0) is { } property)
+            {
+                throw new InvalidOperationException(
+                    $"Catalog '{catalog.CatalogId}' has a component '{name}' that requires '{property}', which {nameof(StaticOnly)} leaves out of the prompt.");
             }
         }
 
@@ -243,6 +273,98 @@ public sealed class A2UIPromptBuilder
         }
 
         return document;
+    }
+
+    /// <summary>
+    /// Returns the first component envelope property a static UI leaves out that a component schema requires, looking
+    /// through <c>allOf</c>, <c>anyOf</c> and <c>oneOf</c>, or null when it requires none.
+    /// </summary>
+    /// <param name="schema">The component's schema in its catalog document.</param>
+    /// <param name="depth">The nesting depth; schemas deeper than 128 levels are not searched further.</param>
+    private static string? RequiredStaticProperty(JsonNode? schema, int depth)
+    {
+        if (depth > 128 || schema is not JsonObject obj)
+        {
+            return null;
+        }
+
+        if (obj["required"] is JsonArray required)
+        {
+            foreach (JsonNode? item in required)
+            {
+                if (A2UIValues.AsString(item) is { } name && Array.IndexOf(SchemaDocuments.s_staticComponentProperties, name) >= 0)
+                {
+                    return name;
+                }
+            }
+        }
+
+        foreach (string keyword in (ReadOnlySpan<string>)["allOf", "anyOf", "oneOf"])
+        {
+            if (obj[keyword] is not JsonArray branches)
+            {
+                continue;
+            }
+
+            foreach (JsonNode? branch in branches)
+            {
+                if (RequiredStaticProperty(branch, depth + 1) is { } name)
+                {
+                    return name;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Returns the first property a static UI leaves out that a message uses: on <c>createSurface</c>, or on a component
+    /// that <c>createSurface</c> or <c>updateComponents</c> carries; or null when it uses none.
+    /// </summary>
+    /// <param name="message">The message.</param>
+    private static string? StaticPropertyUsed(JsonObject message)
+    {
+        JsonNode? components;
+        if (message["createSurface"] is JsonObject surface)
+        {
+            foreach (string name in SchemaDocuments.s_staticSurfaceProperties)
+            {
+                if (surface.ContainsKey(name))
+                {
+                    return $"createSurface.{name}";
+                }
+            }
+
+            components = surface["components"];
+        }
+        else
+        {
+            components = message["updateComponents"]?["components"];
+        }
+
+        if (components is not JsonArray list)
+        {
+            return null;
+        }
+
+        foreach (JsonNode? component in list)
+        {
+            if (component is not JsonObject properties)
+            {
+                continue;
+            }
+
+            foreach (string name in SchemaDocuments.s_staticComponentProperties)
+            {
+                if (properties.ContainsKey(name))
+                {
+                    return name;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -367,7 +489,10 @@ public sealed class A2UIPromptBuilder
     /// <summary>
     /// Checks an example against the catalogs and writes it as an A2UI JSON block.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The example has a message the prompt does not allow, or a renderer would reject it.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The example has a message the prompt does not allow, uses a property <see cref="StaticOnly"/> leaves out, or a
+    /// renderer would reject it.
+    /// </exception>
     /// <param name="index">The example's index.</param>
     private string ExampleBlock(int index)
     {
@@ -380,6 +505,11 @@ public sealed class A2UIPromptBuilder
             if ((AgentMessageNames.FromKey(key) & AllowedMessages) == A2UIAgentMessages.None)
             {
                 throw new InvalidOperationException($"Example {index + 1} has a '{key}' message, which the prompt does not allow.");
+            }
+
+            if (StaticOnly && StaticPropertyUsed(message) is { } property)
+            {
+                throw new InvalidOperationException($"Example {index + 1} uses '{property}', which {nameof(StaticOnly)} leaves out of the prompt.");
             }
 
             A2UIValidationResult result = validator.Validate(message);

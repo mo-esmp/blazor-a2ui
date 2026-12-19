@@ -7,6 +7,19 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+### BlazorA2UI.Agent
+
+- `A2UIPromptBuilder.StaticOnly` leaves out of the prompt the schema a static UI never uses:
+  `dataModel`, `sendDataModel` and `metadata` on `createSurface`, `@accessibility` and `@metadata`
+  on components, and the common types only those reach (`AccessibilityAttributes`, `Extensions`,
+  and the bindings, dynamic values and function calls unless a catalog's components reference
+  them). For a catalog whose components take only literal values, with `createSurface` and
+  `updateComponents` allowed, the prompt shrinks from 10,224 to 5,693 bytes (44% smaller); for the
+  basic catalog, whose components bind values, from 40,296 to 38,001 bytes. `Build` throws if a
+  catalog component requires, or an example uses, a property the setting leaves out. It is off by
+  default, and the default prompt is byte for byte unchanged. The validator still reads the full
+  schemas.
+
 ## 1.1.2 (2026-12-14)
 
 A patch release: the response parsers now read a block whose JSON lost closers at its end, with no

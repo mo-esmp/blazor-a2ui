@@ -355,6 +355,14 @@ Handle(stream.Complete());
 - **Only UI messages by default.** The prompt and the parsers allow `createSurface`,
   `updateComponents`, `updateDataModel` and `deleteSurface`. Set `AllowedMessages` on the builder
   and on `A2UIResponseParserOptions` to allow more, such as `callRendererFunction`.
+- **Static UI.** For an app whose blocks only create surfaces and set their components, set
+  `StaticOnly = true` (usually with `AllowedMessages` set to `CreateSurface | UpdateComponents`).
+  The schemas then leave out `dataModel`, `sendDataModel` and `metadata` from `createSurface`, and
+  `@accessibility` and `@metadata` from every component, and the common types drop the definitions
+  only those used: `AccessibilityAttributes`, `Extensions`, and the bindings, dynamic values and
+  function calls, unless a catalog's components reference them. `Build` throws if a catalog
+  component requires, or an example uses, a property the setting leaves out. Only the prompt
+  changes: the validator and the renderer still read the full schemas.
 - **Forgiving, never throwing.** The parsers accept what models commonly get wrong: tags in
   another case, Markdown fences, a single message instead of an array, trailing commas, comments,
   raw line breaks in strings, curly quotes, a missing `version`, and closers lost before a closer
