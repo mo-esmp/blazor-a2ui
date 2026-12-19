@@ -31,13 +31,40 @@ internal static class SchemaDocuments
         new(() => Load(typeof(Catalog).Assembly, "BlazorA2UI.Schemas.common_types.json"));
 
     /// <summary>
+    /// The properties of <c>createSurface</c> that a static UI never uses: the data model and the metadata.
+    /// </summary>
+    internal static readonly string[] s_staticSurfaceProperties = ["dataModel", "sendDataModel", "metadata"];
+
+    /// <summary>
+    /// The envelope properties of a component that a static UI never uses: the accessibility attributes, whose label
+    /// and description are dynamic values, and the metadata.
+    /// </summary>
+    internal static readonly string[] s_staticComponentProperties = ["@accessibility", "@metadata"];
+
+    /// <summary>
     /// Returns a copy of the agent-to-renderer schema that admits only the allowed messages, without the definitions
     /// only the removed messages use.
     /// </summary>
     /// <param name="allowed">The messages to keep.</param>
-    public static JsonObject AgentToRenderer(A2UIAgentMessages allowed)
+    /// <param name="staticOnly">
+    /// Whether to leave out of <c>createSurface</c> the properties a static UI never uses, and describe it without them.
+    /// </param>
+    public static JsonObject AgentToRenderer(A2UIAgentMessages allowed, bool staticOnly)
     {
         JsonObject schema = (JsonObject)s_agentToRenderer.Value.DeepClone();
+        if (staticOnly)
+        {
+            // The published schema describes the createSurface envelope under CreateSurfaceMessage. Its description
+            // offers the data model, so a static prompt replaces it.
+            JsonObject createSurface = (JsonObject)schema["$defs"]!["CreateSurfaceMessage"]!["properties"]!["createSurface"]!;
+            createSurface["description"] = StaticInstructions.CreateSurface((allowed & A2UIAgentMessages.UpdateComponents) != 0);
+            JsonObject properties = (JsonObject)createSurface["properties"]!;
+            foreach (string name in s_staticSurfaceProperties)
+            {
+                properties.Remove(name);
+            }
+        }
+
         HashSet<string> kept = new(StringComparer.Ordinal);
         foreach ((A2UIAgentMessages message, string _, string definition) in AgentMessageNames.s_all)
         {
@@ -68,7 +95,11 @@ internal static class SchemaDocuments
     /// directly or through other common types, or null when they reference none.
     /// </summary>
     /// <param name="documents">The documents shown with it: the agent-to-renderer schema and the catalogs.</param>
-    public static JsonObject? CommonTypes(IEnumerable<JsonNode> documents)
+    /// <param name="staticOnly">
+    /// Whether to leave out of <c>ComponentCommon</c> the properties a static UI never uses, so the definitions only they
+    /// reference drop out too.
+    /// </param>
+    public static JsonObject? CommonTypes(IEnumerable<JsonNode> documents, bool staticOnly)
     {
         HashSet<string> roots = new(StringComparer.Ordinal);
         foreach (JsonNode document in documents)
@@ -83,6 +114,16 @@ internal static class SchemaDocuments
 
         JsonObject schema = (JsonObject)s_commonTypes.Value.DeepClone();
         JsonObject defs = (JsonObject)schema["$defs"]!;
+        if (staticOnly)
+        {
+            // The published common types define ComponentCommon with a properties object.
+            JsonObject properties = (JsonObject)defs["ComponentCommon"]!["properties"]!;
+            foreach (string name in s_staticComponentProperties)
+            {
+                properties.Remove(name);
+            }
+        }
+
         HashSet<string> reachable = Closure(defs, roots, LocalRefPrefix);
         foreach (string name in defs.Select(p => p.Key).ToList())
         {
