@@ -7,6 +7,12 @@ waits for a new major version, and is listed here as breaking.
 
 ## Unreleased
 
+## 1.2.0 (2026-12-19)
+
+A minor release: a new prompt builder setting, `A2UIPromptBuilder.StaticOnly`, shrinks the prompt
+for agents that only send static UI. It is off by default, with no breaking change. Update with
+`dotnet add package BlazorA2UI` (and the same for the other three packages).
+
 ### BlazorA2UI.Agent
 
 - `A2UIPromptBuilder.StaticOnly` leaves out of the prompt the schema a static UI never uses:
