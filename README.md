@@ -360,8 +360,11 @@ Handle(stream.Complete());
   The schemas then leave out `dataModel`, `sendDataModel` and `metadata` from `createSurface`, and
   `@accessibility` and `@metadata` from every component, and the common types drop the definitions
   only those used: `AccessibilityAttributes`, `Extensions`, and the bindings, dynamic values and
-  function calls, unless a catalog's components reference them. `Build` throws if a catalog
-  component requires, or an example uses, a property the setting leaves out. Only the prompt
+  function calls, unless a catalog's components reference them. `createSurface` is described
+  without the data model, and the basic catalog's instructions are replaced by a static version
+  whose examples use only literal values; other catalogs keep their own instructions. `Build`
+  throws if a catalog component requires, or an example uses (as `@accessibility` or the legacy
+  `accessibility`, and the same for metadata), a property the setting leaves out. Only the prompt
   changes: the validator and the renderer still read the full schemas.
 - **Forgiving, never throwing.** The parsers accept what models commonly get wrong: tags in
   another case, Markdown fences, a single message instead of an array, trailing commas, comments,

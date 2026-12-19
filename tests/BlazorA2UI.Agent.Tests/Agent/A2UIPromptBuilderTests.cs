@@ -611,6 +611,212 @@ public sealed partial class A2UIPromptBuilderTests
     }
 
     /// <summary>
+    /// Proves that the setting writes the basic catalog's static instructions, whose examples have no data model, while
+    /// the default prompt keeps the published ones.
+    /// </summary>
+    [Fact]
+    public void Build_StaticOnlyBasicCatalog_WritesStaticInstructions()
+    {
+        // Arrange
+        A2UIPromptBuilder full = new([BasicCatalog.Create()]) { AllowedMessages = s_staticMessages };
+        A2UIPromptBuilder trimmed = new([BasicCatalog.Create()]) { AllowedMessages = s_staticMessages, StaticOnly = true };
+
+        // Act
+        string fullPrompt = full.Build();
+        string trimmedPrompt = trimmed.Build();
+
+        // Assert
+        fullPrompt.ShouldContain(BasicCatalog.Create().Instructions!.Trim());
+        fullPrompt.ShouldContain("\"dataModel\": {");
+        trimmedPrompt.ShouldContain($"### Instructions for catalog {BasicCatalog.CatalogId}:\n{StaticInstructions.Basic.Trim()}\n");
+        trimmedPrompt.ShouldNotContain("dataModel");
+        trimmedPrompt.ShouldNotContain("\"@path\": \"/form");
+    }
+
+    /// <summary>
+    /// Proves that every example in the basic catalog's static instructions passes the static checks and the validator.
+    /// </summary>
+    [Fact]
+    public void Build_StaticInstructionExamples_AreValidStaticExamples()
+    {
+        // Arrange
+        A2UIPromptBuilder builder = new([BasicCatalog.Create()]) { AllowedMessages = s_staticMessages, StaticOnly = true };
+        MatchCollection blocks = JsonFence().Matches(StaticInstructions.Basic);
+        foreach (Match block in blocks)
+        {
+            builder.Examples.Add([.. JsonNode.Parse(block.Groups[1].Value)!.AsArray().Select(m => m!.AsObject())]);
+        }
+
+        // Act
+        string prompt = builder.Build();
+
+        // Assert
+        blocks.Count.ShouldBe(2);
+        A2UIResponseParser.Parse(prompt[prompt.IndexOf("### Examples:", StringComparison.Ordinal)..]).OfType<A2UIMessagePart>().Count().ShouldBe(2);
+    }
+
+    /// <summary>
+    /// Proves that the setting replaces the description of createSurface, which offers the data model, and mentions a
+    /// later updateComponents only when that message is allowed.
+    /// </summary>
+    /// <param name="updateComponents">Whether updateComponents is allowed.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Build_StaticOnly_DescribesCreateSurfaceWithoutDataModel(bool updateComponents)
+    {
+        // Arrange
+        A2UIAgentMessages allowed = updateComponents ? s_staticMessages : A2UIAgentMessages.CreateSurface;
+        A2UIPromptBuilder builder = new([StaticCatalog()]) { AllowedMessages = allowed, StaticOnly = true };
+
+        // Act
+        JsonObject protocol = Section(builder.Build(), "Agent to Renderer Schema").ShouldNotBeNull();
+
+        // Assert
+        string description = protocol["$defs"]!["CreateSurfaceMessage"]!["properties"]!["createSurface"]!["description"]!.GetValue<string>();
+        description.ShouldBe(StaticInstructions.CreateSurface(updateComponents));
+        description.ShouldNotContain("dataModel");
+        description.ShouldNotContain("updateDataModel");
+        description.ShouldContain("surfaceId MUST be globally unique");
+        description.Contains("'updateComponents'", StringComparison.Ordinal).ShouldBe(updateComponents);
+    }
+
+    /// <summary>
+    /// Proves that a requirement in a definition the component reaches through a local reference is found, as an inline
+    /// one is.
+    /// </summary>
+    [Fact]
+    public void Build_StaticOnlyRequirementThroughLocalReference_Throws()
+    {
+        // Arrange
+        Catalog catalog = Catalog.FromJson("""
+            {"catalogId":"urn:labelled","protocolVersion":"1.0","$defs":{"Labelled":{"required":["@accessibility"]},"Loop":{"allOf":[{"$ref":"#/$defs/Loop"}]}},"components":{
+             "Badge":{"type":"object","allOf":[{"$ref":"#/$defs/Loop"},{"$ref":"#/$defs/Labelled"}],"properties":{"component":{"const":"Badge"}},"required":["component"]}}}
+            """);
+        A2UIPromptBuilder builder = new([catalog]) { StaticOnly = true };
+
+        // Act
+        Action act = () => builder.Build();
+
+        // Assert
+        act.ShouldThrow<InvalidOperationException>().Message
+            .ShouldBe("Catalog 'urn:labelled' has a component 'Badge' that requires '@accessibility', which StaticOnly leaves out of the prompt.");
+    }
+
+    /// <summary>
+    /// Proves that a component that Extend replaced with a definition requiring an omitted property is refused, although
+    /// the catalog's document still describes the old one.
+    /// </summary>
+    [Fact]
+    public void Build_StaticOnlyExtendedComponentRequiresMetadata_Throws()
+    {
+        // Arrange
+        ComponentDefinition text = new("Text") { Properties = new HashSet<string> { "text" }, Required = new HashSet<string> { "text", "@metadata" } };
+        Catalog catalog = StaticCatalog().Extend(components: [text]);
+        A2UIPromptBuilder builder = new([catalog]) { StaticOnly = true };
+
+        // Act
+        Action act = () => builder.Build();
+
+        // Assert
+        act.ShouldThrow<InvalidOperationException>().Message
+            .ShouldBe("Catalog 'urn:static' has a component 'Text' that requires '@metadata', which StaticOnly leaves out of the prompt.");
+    }
+
+    /// <summary>
+    /// Proves that an alternative requiring an omitted property is accepted when another alternative does without it,
+    /// and refused when every alternative needs one.
+    /// </summary>
+    /// <param name="keyword">The combinator, anyOf or oneOf.</param>
+    /// <param name="alternatives">The alternatives' JSON.</param>
+    /// <param name="refused">Whether the prompt is refused.</param>
+    [Theory]
+    [InlineData("anyOf", """[{"required":["@accessibility"]},{"required":["text"]}]""", false)]
+    [InlineData("oneOf", """[{"required":["@accessibility"]},{"required":["text"]}]""", false)]
+    [InlineData("anyOf", """[{"required":["@accessibility"]},{"required":["@metadata"]},false]""", true)]
+    [InlineData("oneOf", """[{"required":["@accessibility"]},{"allOf":[{"required":["text","@metadata"]}]}]""", true)]
+    public void Build_StaticOnlyAlternatives_RefusesOnlyWhenEveryAlternativeNeedsOmittedProperty(string keyword, string alternatives, bool refused)
+    {
+        // Arrange
+        Catalog catalog = Catalog.FromJson($$$$"""
+            {"catalogId":"urn:choice","protocolVersion":"1.0","components":{
+             "Note":{"type":"object","{{{{keyword}}}}":{{{{alternatives}}}},"properties":{"component":{"const":"Note"},"text":{"type":"string"}},"required":["component"]}}}
+            """);
+        A2UIPromptBuilder builder = new([catalog]) { StaticOnly = true };
+
+        // Act
+        Action act = () => builder.Build();
+
+        // Assert
+        if (refused)
+        {
+            act.ShouldThrow<InvalidOperationException>().Message.ShouldContain("component 'Note' that requires '@accessibility'");
+        }
+        else
+        {
+            act.ShouldNotThrow();
+        }
+    }
+
+    /// <summary>
+    /// Proves that an example using the legacy bare spelling of an omitted envelope property is refused, inline in
+    /// createSurface and in a later updateComponents.
+    /// </summary>
+    /// <param name="property">The bare property.</param>
+    /// <param name="value">Its JSON value.</param>
+    /// <param name="inUpdate">Whether the component comes in updateComponents rather than inline.</param>
+    [Theory]
+    [InlineData("accessibility", """{"label":"greeting"}""", false)]
+    [InlineData("metadata", "{}", false)]
+    [InlineData("accessibility", """{"label":"greeting"}""", true)]
+    [InlineData("metadata", "{}", true)]
+    public void Build_StaticOnlyExampleUsesLegacyEnvelopeName_Throws(string property, string value, bool inUpdate)
+    {
+        // Arrange
+        string text = $$"""{"id":"root","component":"Text","text":"Hi","{{property}}":{{value}}}""";
+        List<JsonObject> example = inUpdate
+            ?
+            [
+                JsonNode.Parse("""{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:static"}}""")!.AsObject(),
+                JsonNode.Parse($$$"""{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{{{text}}}]}}""")!.AsObject(),
+            ]
+            : [JsonNode.Parse($$$"""{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:static","components":[{{{text}}}]}}""")!.AsObject()];
+        A2UIPromptBuilder builder = new([StaticCatalog()]) { AllowedMessages = s_staticMessages, StaticOnly = true };
+        builder.Examples.Add(example);
+
+        // Act
+        Action act = () => builder.Build();
+
+        // Assert
+        act.ShouldThrow<InvalidOperationException>().Message.ShouldBe($"Example 1 uses '{property}', which StaticOnly leaves out of the prompt.");
+    }
+
+    /// <summary>
+    /// Proves that a component's own properties named metadata and accessibility stay usable, since the renderer reads
+    /// them as properties rather than as the envelope.
+    /// </summary>
+    [Fact]
+    public void Build_StaticOnlyExampleUsesOwnPropertiesNamedLikeEnvelope_IsWritten()
+    {
+        // Arrange
+        Catalog catalog = Catalog.FromJson("""
+            {"catalogId":"urn:tagged","protocolVersion":"1.0","components":{
+             "Tag":{"type":"object","properties":{"component":{"const":"Tag"},"metadata":{"type":"string"},"accessibility":{"type":"string"}},"required":["component"]}}}
+            """);
+        JsonObject example = JsonNode.Parse("""
+            {"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:tagged","components":[{"id":"root","component":"Tag","metadata":"v2","accessibility":"high"}]}}
+            """)!.AsObject();
+        A2UIPromptBuilder builder = new([catalog]) { AllowedMessages = s_staticMessages, StaticOnly = true };
+        builder.Examples.Add([example]);
+
+        // Act
+        string prompt = builder.Build();
+
+        // Assert
+        prompt.ShouldContain("\"metadata\":\"v2\",\"accessibility\":\"high\"");
+    }
+
+    /// <summary>
     /// Proves that a builder with no catalog is refused.
     /// </summary>
     [Fact]
@@ -693,6 +899,12 @@ public sealed partial class A2UIPromptBuilderTests
         int end = prompt.IndexOf('\n', start);
         return JsonNode.Parse(prompt[start..end])!.AsObject();
     }
+
+    /// <summary>
+    /// Matches a Markdown JSON code fence and captures its content.
+    /// </summary>
+    [GeneratedRegex("```json\n(.*?)\n```", RegexOptions.Singleline)]
+    private static partial Regex JsonFence();
 
     /// <summary>
     /// Matches a <c>$ref</c> to a common type and captures the type's name.

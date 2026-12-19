@@ -90,7 +90,9 @@ public sealed class A2UIPromptBuilder
     /// <c>createSurface</c>, and <c>@accessibility</c> and <c>@metadata</c> from <c>ComponentCommon</c>. The common types
     /// are then pruned to what is left, so <c>AccessibilityAttributes</c>, <c>Extensions</c>, and the data bindings,
     /// dynamic values and function calls that only they reference drop out, unless a catalog's components reference
-    /// them. It suits a prompt whose <see cref="AllowedMessages"/> are <c>createSurface</c> and <c>updateComponents</c>.
+    /// them. The description of <c>createSurface</c> no longer offers a data model, and the basic catalog's published
+    /// instructions, whose examples set one, are replaced by a static version; other catalogs keep their instructions.
+    /// It suits a prompt whose <see cref="AllowedMessages"/> are <c>createSurface</c> and <c>updateComponents</c>.
     /// </para>
     /// <para>
     /// Only the prompt changes. <see cref="A2UIMessageValidator"/> and the renderer still read the full schemas, so a
@@ -147,9 +149,10 @@ public sealed class A2UIPromptBuilder
         prompt.Append(SchemaBlockEnd).Append('\n');
         foreach (Catalog catalog in _catalogs)
         {
-            if (!string.IsNullOrWhiteSpace(catalog.Instructions))
+            string? instructions = StaticOnly ? StaticInstructions.For(catalog) : catalog.Instructions;
+            if (!string.IsNullOrWhiteSpace(instructions))
             {
-                prompt.Append("\n### Instructions for catalog ").Append(catalog.CatalogId).Append(":\n").Append(catalog.Instructions.Trim()).Append('\n');
+                prompt.Append("\n### Instructions for catalog ").Append(catalog.CatalogId).Append(":\n").Append(instructions.Trim()).Append('\n');
             }
         }
 
@@ -233,7 +236,7 @@ public sealed class A2UIPromptBuilder
                     $"Catalog '{catalog.CatalogId}' has a component '{name}' that its document does not describe, so the prompt cannot teach it. Load the catalog from a document that describes it.");
             }
 
-            if (staticOnly && RequiredStaticProperty(components[name], 0) is { } property)
+            if (staticOnly && RequiredStaticProperty(catalog.Components[name], document, components[name]) is { } property)
             {
                 throw new InvalidOperationException(
                     $"Catalog '{catalog.CatalogId}' has a component '{name}' that requires '{property}', which {nameof(StaticOnly)} leaves out of the prompt.");
@@ -276,12 +279,37 @@ public sealed class A2UIPromptBuilder
     }
 
     /// <summary>
-    /// Returns the first component envelope property a static UI leaves out that a component schema requires, looking
-    /// through <c>allOf</c>, <c>anyOf</c> and <c>oneOf</c>, or null when it requires none.
+    /// Returns the first component envelope property a static UI leaves out that a component requires, either in its
+    /// definition in the catalog, which <see cref="Catalog.Extend"/> may have replaced, or in its schema in the document;
+    /// or null when it requires none.
     /// </summary>
-    /// <param name="schema">The component's schema in its catalog document.</param>
+    /// <param name="definition">The component's definition in the catalog.</param>
+    /// <param name="document">The catalog's document, against which local references resolve.</param>
+    /// <param name="schema">The component's schema in the document.</param>
+    private static string? RequiredStaticProperty(ComponentDefinition definition, JsonObject document, JsonNode? schema)
+    {
+        foreach (string name in SchemaDocuments.s_staticComponentProperties)
+        {
+            if (definition.Required.Contains(name))
+            {
+                return name;
+            }
+        }
+
+        return SchemaRequiredStaticProperty(document, schema, new HashSet<string>(StringComparer.Ordinal), 0);
+    }
+
+    /// <summary>
+    /// Returns the first component envelope property a static UI leaves out that every instance of a schema must have,
+    /// or null when an instance can do without them. It follows <c>required</c>, local <c>$ref</c>s and <c>allOf</c>, where
+    /// any part's requirement counts, and <c>anyOf</c> and <c>oneOf</c>, where it counts only when every alternative that
+    /// can match has one.
+    /// </summary>
+    /// <param name="document">The catalog's document, against which local references resolve.</param>
+    /// <param name="schema">The schema to search.</param>
+    /// <param name="following">The local references being followed, so a cycle is not followed again.</param>
     /// <param name="depth">The nesting depth; schemas deeper than 128 levels are not searched further.</param>
-    private static string? RequiredStaticProperty(JsonNode? schema, int depth)
+    private static string? SchemaRequiredStaticProperty(JsonObject document, JsonNode? schema, HashSet<string> following, int depth)
     {
         if (depth > 128 || schema is not JsonObject obj)
         {
@@ -299,19 +327,32 @@ public sealed class A2UIPromptBuilder
             }
         }
 
-        foreach (string keyword in (ReadOnlySpan<string>)["allOf", "anyOf", "oneOf"])
+        if (A2UIValues.AsString(obj["$ref"]) is { } reference && reference.StartsWith('#') && following.Add(reference))
         {
-            if (obj[keyword] is not JsonArray branches)
+            string? found = SchemaRequiredStaticProperty(document, LocalTarget(document, reference), following, depth + 1);
+            following.Remove(reference);
+            if (found is not null)
             {
-                continue;
+                return found;
             }
+        }
 
-            foreach (JsonNode? branch in branches)
+        if (obj["allOf"] is JsonArray parts)
+        {
+            foreach (JsonNode? part in parts)
             {
-                if (RequiredStaticProperty(branch, depth + 1) is { } name)
+                if (SchemaRequiredStaticProperty(document, part, following, depth + 1) is { } name)
                 {
                     return name;
                 }
+            }
+        }
+
+        foreach (string keyword in (ReadOnlySpan<string>)["anyOf", "oneOf"])
+        {
+            if (obj[keyword] is JsonArray alternatives && EveryAlternativeRequires(document, alternatives, following, depth) is { } name)
+            {
+                return name;
             }
         }
 
@@ -319,13 +360,74 @@ public sealed class A2UIPromptBuilder
     }
 
     /// <summary>
-    /// Returns the first property a static UI leaves out that a message uses: on <c>createSurface</c>, or on a component
-    /// that <c>createSurface</c> or <c>updateComponents</c> carries; or null when it uses none.
+    /// Returns the first omitted envelope property that every alternative able to match requires, or null when one of
+    /// them requires none or none can match. A <see langword="false"/> schema matches nothing, so it is not counted.
+    /// </summary>
+    /// <param name="document">The catalog's document, against which local references resolve.</param>
+    /// <param name="alternatives">The branches of an <c>anyOf</c> or <c>oneOf</c>.</param>
+    /// <param name="following">The local references being followed.</param>
+    /// <param name="depth">The nesting depth of the schema that holds the branches.</param>
+    private static string? EveryAlternativeRequires(JsonObject document, JsonArray alternatives, HashSet<string> following, int depth)
+    {
+        string? first = null;
+        foreach (JsonNode? alternative in alternatives)
+        {
+            if (alternative is JsonValue value && value.TryGetValue(out bool matches) && !matches)
+            {
+                continue;
+            }
+
+            if (SchemaRequiredStaticProperty(document, alternative, following, depth + 1) is not { } name)
+            {
+                return null;
+            }
+
+            first ??= name;
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// Returns the part of a catalog document that a local <c>$ref</c> such as <c>#/$defs/Labelled</c> points to, or null
+    /// when it points to nothing.
+    /// </summary>
+    /// <param name="document">The catalog's document.</param>
+    /// <param name="reference">The reference, starting with <c>#</c>.</param>
+    private static JsonNode? LocalTarget(JsonObject document, string reference)
+    {
+        JsonNode? node = document;
+        foreach (string segment in reference[1..].Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string key = segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            node = node switch
+            {
+                JsonObject obj => obj[key],
+                JsonArray array when int.TryParse(key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int index) && index < array.Count => array[index],
+                _ => null,
+            };
+            if (node is null)
+            {
+                return null;
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// Returns the first property a static UI leaves out that a message uses, or null when it uses none: on
+    /// <c>createSurface</c>, or on a component that <c>createSurface</c> or <c>updateComponents</c> carries, in either
+    /// the <c>@</c> spelling or the legacy bare one the renderer reads as the same envelope property.
     /// </summary>
     /// <param name="message">The message.</param>
-    private static string? StaticPropertyUsed(JsonObject message)
+    /// <param name="surfaceCatalogs">
+    /// The catalog id of each surface the example created so far, updated when <paramref name="message"/> creates one.
+    /// </param>
+    private string? StaticPropertyUsed(JsonObject message, Dictionary<string, string> surfaceCatalogs)
     {
         JsonNode? components;
+        string? catalogId;
         if (message["createSurface"] is JsonObject surface)
         {
             foreach (string name in SchemaDocuments.s_staticSurfaceProperties)
@@ -336,11 +438,22 @@ public sealed class A2UIPromptBuilder
                 }
             }
 
+            catalogId = A2UIValues.AsString(surface["catalogId"]);
+            if (A2UIValues.AsString(surface["surfaceId"]) is { } surfaceId && catalogId is not null)
+            {
+                surfaceCatalogs[surfaceId] = catalogId;
+            }
+
             components = surface["components"];
+        }
+        else if (message["updateComponents"] is JsonObject update)
+        {
+            catalogId = A2UIValues.AsString(update["surfaceId"]) is { } surfaceId ? surfaceCatalogs.GetValueOrDefault(surfaceId) : null;
+            components = update["components"];
         }
         else
         {
-            components = message["updateComponents"]?["components"];
+            return null;
         }
 
         if (components is not JsonArray list)
@@ -361,6 +474,45 @@ public sealed class A2UIPromptBuilder
                 {
                     return name;
                 }
+
+                string legacy = name[1..];
+                if (properties.ContainsKey(legacy) && ComponentParser.IsEnvelopeKey(Definition(properties, catalogId), legacy))
+                {
+                    return legacy;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Returns the catalog definition of an example's component, from the catalog its <c>@catalogId</c> names, else
+    /// the surface's catalog, else the first catalog that has its type; or null when no catalog has it.
+    /// </summary>
+    /// <param name="component">The component as the example writes it.</param>
+    /// <param name="surfaceCatalogId">The catalog id of the component's surface, or null when it is not known.</param>
+    private ComponentDefinition? Definition(JsonObject component, string? surfaceCatalogId)
+    {
+        if (A2UIValues.AsString(component["component"]) is not { } type)
+        {
+            return null;
+        }
+
+        string? catalogId = A2UIValues.AsString(component["@catalogId"]) ?? surfaceCatalogId;
+        foreach (Catalog catalog in _catalogs)
+        {
+            if (catalog.CatalogId == catalogId && catalog.Components.TryGetValue(type, out ComponentDefinition? definition))
+            {
+                return definition;
+            }
+        }
+
+        foreach (Catalog catalog in _catalogs)
+        {
+            if (catalog.Components.TryGetValue(type, out ComponentDefinition? definition))
+            {
+                return definition;
             }
         }
 
@@ -498,6 +650,7 @@ public sealed class A2UIPromptBuilder
     {
         IReadOnlyList<JsonObject> messages = Examples[index] ?? throw new InvalidOperationException($"Example {index + 1} is null.");
         using A2UIMessageValidator validator = new(_catalogs);
+        Dictionary<string, string> surfaceCatalogs = new(StringComparer.Ordinal);
         JsonArray block = [];
         foreach (JsonObject message in messages)
         {
@@ -507,7 +660,7 @@ public sealed class A2UIPromptBuilder
                 throw new InvalidOperationException($"Example {index + 1} has a '{key}' message, which the prompt does not allow.");
             }
 
-            if (StaticOnly && StaticPropertyUsed(message) is { } property)
+            if (StaticOnly && StaticPropertyUsed(message, surfaceCatalogs) is { } property)
             {
                 throw new InvalidOperationException($"Example {index + 1} uses '{property}', which {nameof(StaticOnly)} leaves out of the prompt.");
             }

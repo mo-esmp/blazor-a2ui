@@ -13,12 +13,15 @@ waits for a new major version, and is listed here as breaking.
   `dataModel`, `sendDataModel` and `metadata` on `createSurface`, `@accessibility` and `@metadata`
   on components, and the common types only those reach (`AccessibilityAttributes`, `Extensions`,
   and the bindings, dynamic values and function calls unless a catalog's components reference
-  them). For a catalog whose components take only literal values, with `createSurface` and
-  `updateComponents` allowed, the prompt shrinks from 10,224 to 5,693 bytes (44% smaller); for the
-  basic catalog, whose components bind values, from 40,296 to 38,001 bytes. `Build` throws if a
-  catalog component requires, or an example uses, a property the setting leaves out. It is off by
-  default, and the default prompt is byte for byte unchanged. The validator still reads the full
-  schemas.
+  them). `createSurface` gets a description without the data model, and the basic catalog's
+  published instructions, whose examples set a data model, give way to static ones. For a catalog
+  whose components take only literal values, with `createSurface` and `updateComponents` allowed,
+  the prompt shrinks from 10,224 to 5,629 bytes (45% smaller); for the basic catalog, whose
+  components bind values, from 40,296 to 36,766 bytes. `Build` throws if a catalog component
+  requires (in its definition, inline or through a local `$ref`, or in every `anyOf` or `oneOf`
+  alternative), or an example uses (with or without the `@`), a property the setting leaves out.
+  It is off by default, and the default prompt is byte for byte unchanged. The validator still
+  reads the full schemas.
 
 ## 1.1.2 (2026-12-14)
 

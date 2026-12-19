@@ -228,7 +228,7 @@ internal static class ComponentParser
     /// <c>metadata</c>) when the component inlines the standard common properties: it declares
     /// <c>id</c> beside it and the property has the standard shape.
     /// </summary>
-    private static bool IsEnvelopeKey(ComponentDefinition? definition, string key)
+    internal static bool IsEnvelopeKey(ComponentDefinition? definition, string key)
     {
         if (definition is null || !definition.Properties.Contains(key))
         {

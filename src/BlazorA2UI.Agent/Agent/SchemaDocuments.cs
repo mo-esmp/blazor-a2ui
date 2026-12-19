@@ -46,14 +46,19 @@ internal static class SchemaDocuments
     /// only the removed messages use.
     /// </summary>
     /// <param name="allowed">The messages to keep.</param>
-    /// <param name="staticOnly">Whether to leave out of <c>createSurface</c> the properties a static UI never uses.</param>
+    /// <param name="staticOnly">
+    /// Whether to leave out of <c>createSurface</c> the properties a static UI never uses, and describe it without them.
+    /// </param>
     public static JsonObject AgentToRenderer(A2UIAgentMessages allowed, bool staticOnly)
     {
         JsonObject schema = (JsonObject)s_agentToRenderer.Value.DeepClone();
         if (staticOnly)
         {
-            // The published schema describes the createSurface envelope under CreateSurfaceMessage.
-            JsonObject properties = (JsonObject)schema["$defs"]!["CreateSurfaceMessage"]!["properties"]!["createSurface"]!["properties"]!;
+            // The published schema describes the createSurface envelope under CreateSurfaceMessage. Its description
+            // offers the data model, so a static prompt replaces it.
+            JsonObject createSurface = (JsonObject)schema["$defs"]!["CreateSurfaceMessage"]!["properties"]!["createSurface"]!;
+            createSurface["description"] = StaticInstructions.CreateSurface((allowed & A2UIAgentMessages.UpdateComponents) != 0);
+            JsonObject properties = (JsonObject)createSurface["properties"]!;
             foreach (string name in s_staticSurfaceProperties)
             {
                 properties.Remove(name);
